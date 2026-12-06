@@ -57,6 +57,8 @@ const bridgeFullEnd = (): number => BRIDGE.z1 - BRIDGE_SPANS * BRIDGE_SPAN;
 /** How far in from the curb the poles, trees and furniture stand. */
 const STRIP = 0.65;
 const REGION = 360;
+/** For instanced kinds light enough to draw a whole district of in one call (lamps, the far shore's stand-in trees). */
+const WIDE_REGION = 1080;
 
 // Scratch objects for building instance matrices. Build time only.
 const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), E = new THREE.Euler();
@@ -167,12 +169,22 @@ class Inst {
   private buckets = new Map<number, { m: number[]; c: number[] }>();
   readonly meshes: THREE.InstancedMesh[] = [];
   private keys: number[] = [];
-  constructor(private geo: THREE.BufferGeometry, private mat: THREE.Material, private region = 0) {}
+  /**
+   * `banded`: the far shore (south of MAIN_SPLIT_Z - 120) never shares a bucket with the island, so a coarse region
+   * can still be hidden with the rest of the far shore. Used with a wide region for kinds that are cheap to draw
+   * whole but were costing a draw call per 360 m tile (the street lamps: 37 calls downtown, Dec 6).
+   */
+  constructor(private geo: THREE.BufferGeometry, private mat: THREE.Material, private region = 0, private banded = false) {}
+
+  private key(x: number, z: number): number {
+    const R = this.region;
+    if (!R) return 0;
+    return (Math.floor(x / R) + 64) * 256 + Math.floor(z / R) + 64 + (this.banded && z < MAIN_SPLIT_Z - 120 ? 1 << 20 : 0);
+  }
 
   /** Add the matrix currently in M. Returns the instance index inside its bucket. */
   add(x: number, z: number, hex = 0xffffff, shade = 1): number {
-    const R = this.region;
-    const k = R ? (Math.floor(x / R) + 64) * 256 + Math.floor(z / R) + 64 : 0;
+    const k = this.key(x, z);
     let b = this.buckets.get(k);
     if (!b) this.buckets.set(k, (b = { m: [], c: [] }));
     const e = M.elements;
@@ -184,8 +196,7 @@ class Inst {
 
   /** The mesh holding whatever was added at (x, z). Valid after build(). */
   meshAt(x: number, z: number): THREE.InstancedMesh | null {
-    const R = this.region;
-    const i = this.keys.indexOf(R ? (Math.floor(x / R) + 64) * 256 + Math.floor(z / R) + 64 : 0);
+    const i = this.keys.indexOf(this.key(x, z));
     return i < 0 ? null : this.meshes[i];
   }
 
@@ -976,13 +987,13 @@ class Ground implements WorldPart {
     parent.add(this.root);
 
     const flat = mats.flat;
-    this.trunks = new Inst(trunkGeo(), flat, REGION);
-    this.blobs = new Inst(blobGeo(), flat, REGION);
-    this.palms = new Inst(palmGeo(), mats.flatDouble, REGION);
+    this.trunks = new Inst(trunkGeo(), flat, WIDE_REGION, true);
+    this.blobs = new Inst(blobGeo(), flat, WIDE_REGION, true);
+    this.palms = new Inst(palmGeo(), mats.flatDouble, WIDE_REGION, true);
     this.standIns = [this.trunks, this.blobs, this.palms];
     this.propMat = propMaterial(mats);
     this.propFar = propMaterial(mats, CUT_FAR); this.propNear = propMaterial(mats, CUT_NEAR);
-    this.lamps = new Inst(lampGeo(), this.propFar, REGION);
+    this.lamps = new Inst(lampGeo(), this.propFar, WIDE_REGION, true);
     // Bucketed by region like the lamps: the models have real triangle counts now, and far ones should be culled.
     this.furn = [hydrantGeo(), binGeo(), mailboxGeo(), benchGeo(), postGeo(), newsGeo()].map((g) => new Inst(g, this.propFar, REGION));
 
@@ -2366,8 +2377,8 @@ class Ground implements WorldPart {
     this.townDone = true;
     const G = this.plan.streets!, col = this.game.col, rng = new RNG(9151), lean = this.game.quality.name === 'low' || this.game.quality.lean === true;
     const den = this.den * (lean ? 0.6 : 1);
-    this.trunks = new Inst(trunkGeo(), this.mats.flat, REGION);
-    this.blobs = new Inst(blobGeo(), this.mats.flat, REGION);
+    this.trunks = new Inst(trunkGeo(), this.mats.flat, WIDE_REGION, true);
+    this.blobs = new Inst(blobGeo(), this.mats.flat, WIDE_REGION, true);
     const first = this.stood.length;
     const blocked = (x: number, z: number, r: number): boolean => {
       const g = groundAt(x, z);
