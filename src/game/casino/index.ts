@@ -8,6 +8,7 @@ import { crapsGame } from './craps';
 import { baccaratGame } from './baccarat';
 import { kenoGame } from './keno';
 import { wheelGame } from './wheel';
+import { pokerGame } from './poker';
 import { telnetGame } from './telnet';
 
 export function registerCasinoGames(floor: CasinoFloor): void {
@@ -19,5 +20,6 @@ export function registerCasinoGames(floor: CasinoFloor): void {
   floor.register(baccaratGame);
   floor.register(kenoGame);
   floor.register(wheelGame);
+  floor.register(pokerGame);
   floor.register(telnetGame);
 }

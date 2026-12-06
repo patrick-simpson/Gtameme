@@ -1,0 +1,73 @@
+/* Texas Hold'em's panel (game/casino/poker.ts), drawn inside the sit-down panel. Sized in em / vw / vh: fits a 360x640 phone,
+   an 844x390 landscape one and the docked side panel on a wide screen. Cards reuse the blackjack card face (casinoGames.css). */
+.pk { --pw: min(54px, calc((100vw - 56px) / 6.4), calc((100vh - 360px) / 1.9)); --cw: var(--pw); gap: 0.4em; }
+.pk .bj-card { margin-left: 0; animation-duration: 0.3s; }
+.pk .bj-card.empty { background: rgba(0, 0, 0, 0.18); border: 1px dashed rgba(255, 255, 255, 0.3); box-shadow: none; animation: none; }
+.pk-top { display: flex; justify-content: space-between; gap: 0.6em; font-size: 0.85em; opacity: 0.85; flex-wrap: wrap; }
+.pk-felt { background: radial-gradient(ellipse at 50% 40%, #1f7a43, #0f4a27 72%); color: #fff; border: 3px solid #3a2410; border-radius: 0.9em; padding: 0.5em 0.5em 0.55em; box-shadow: inset 0 0 1.5em rgba(0, 0, 0, 0.55); display: flex; flex-direction: column; gap: 0.4em; }
+.pk-opps { display: grid; grid-template-columns: repeat(auto-fit, minmax(5.6em, 1fr)); gap: 0.35em; }
+.pk-opp { --cw: calc(var(--pw) * 0.5); background: rgba(0, 0, 0, 0.3); border: 2px solid transparent; border-radius: 0.55em; padding: 0.25em 0.3em 0.3em; display: flex; flex-direction: column; align-items: center; gap: 0.1em; font-size: 0.82em; text-align: center; min-width: 0; }
+.pk-opp.act { border-color: #ffd54a; background: rgba(255, 213, 74, 0.16); }
+.pk-opp.fold { opacity: 0.45; }
+.pk-opp.won, .pk-me.won { border-color: #ffd54a; box-shadow: 0 0 1em rgba(255, 213, 74, 0.7); }
+.pk-nm { font-weight: 800; letter-spacing: 0.02em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.pk-sty { font-size: 0.72em; letter-spacing: 0.1em; text-transform: uppercase; padding: 0 0.5em; border-radius: 1em; background: rgba(255, 255, 255, 0.18); }
+.pk-sty.tight { background: rgba(120, 170, 255, 0.4); }
+.pk-sty.loose { background: rgba(120, 230, 150, 0.4); }
+.pk-sty.bluffer { background: rgba(255, 130, 110, 0.45); }
+.pk-cards { display: flex; gap: 0.15em; justify-content: center; min-height: calc(var(--cw) * 1.4); }
+.pk-st { font: 800 1em var(--f-head, sans-serif); display: flex; flex-direction: column; align-items: center; line-height: 1.1; }
+.pk-bet { font-size: 0.78em; font-weight: 700; color: #ffd54a; }
+.pk-tag { min-height: 1.15em; font-size: 0.78em; opacity: 0.95; line-height: 1.1; }
+.pk-d { font-style: normal; font-weight: 800; background: #fff; color: #111; border-radius: 50%; width: 1.4em; height: 1.4em; display: inline-flex; align-items: center; justify-content: center; font-size: 0.75em; margin-left: 0.3em; }
+.pk-mid { display: flex; flex-direction: column; align-items: center; gap: 0.25em; }
+.pk-board { display: flex; gap: 0.25em; justify-content: center; }
+.pk-pot { font-weight: 800; letter-spacing: 0.06em; text-transform: uppercase; font-size: 0.9em; background: rgba(0, 0, 0, 0.4); padding: 0.1em 0.9em; border-radius: 1em; }
+.pk-pot b { color: #ffd54a; font-size: 1.1em; }
+.pk-pot small { margin-left: 0.5em; opacity: 0.7; }
+.pk-me { display: flex; align-items: center; justify-content: center; gap: 0.8em; border: 2px solid transparent; border-radius: 0.6em; padding: 0.2em; }
+.pk-me.act { border-color: #ffd54a; background: rgba(255, 213, 74, 0.12); }
+.pk-me.fold .pk-cards { opacity: 0.5; }
+.pk-mi { display: flex; flex-direction: column; gap: 0.1em; font-size: 0.95em; }
+.pk-mi small { opacity: 0.9; max-width: 14em; }
+.pk-size { display: flex; flex-wrap: wrap; gap: 0.35em; align-items: center; justify-content: center; }
+.pk-slide { flex: 1 1 7em; min-width: 6em; max-width: 16em; height: 2.2em; accent-color: #23874a; }
+.pk-amt { font: 800 1.15em var(--f-head, sans-serif); min-width: 3.6em; text-align: center; }
+.cg-btn.sm { min-height: 2.2em; padding: 0.3em 0.6em; font-size: 0.85em; }
+.pk-add { font-size: 0.9em; }
+.pk-add small { text-transform: uppercase; letter-spacing: 0.08em; opacity: 0.75; }
+.pk-wait { opacity: 0.75; font-weight: 700; }
+.pk-log { font-size: 0.74em; opacity: 0.7; line-height: 1.25; text-align: center; min-height: 4.6em; }
+.pk-intro h3 { margin: 0 0 0.3em; font: 800 1.25em var(--f-head, sans-serif); text-transform: uppercase; letter-spacing: 0.05em; }
+.pk-intro p { margin: 0.2em 0 0.6em; line-height: 1.35; }
+.pk-pick { margin: 0.5em 0; }
+.pk-pick small { display: block; text-align: center; text-transform: uppercase; letter-spacing: 0.08em; opacity: 0.75; margin-bottom: 0.2em; }
+.pk-ctl { position: sticky; bottom: 0; z-index: 2; background: var(--bone, #f2e8cf); padding: 0.3em 0 0.2em; display: flex; flex-direction: column; gap: 0.35em; }
+@media (max-width: 480px) {
+  .pk { --pw: min(46px, calc((100vw - 56px) / 6.6)); gap: 0.3em; }
+  .pk-opps { grid-template-columns: repeat(3, 1fr); gap: 0.25em; }
+  .pk-opp { --cw: calc(var(--pw) * 0.42); font-size: 0.78em; padding: 0.2em 0.15em; }
+  .pk-tag { min-height: 0; }
+  .pk-log, .pk-top, .pk-fine, .cg-fine { display: none; }
+  .pk-me { --cw: calc(var(--pw) * 0.85); gap: 0.5em; padding: 0.1em; }
+  .pk-felt { padding: 0.35em; gap: 0.3em; }
+  .pk .cg-msg { min-height: 1.1em; font-size: 0.95em; }
+  .pk-act .cg-btn { min-height: 2.6em; padding: 0.4em 0.7em; }
+}
+@media (max-height: 480px) {
+  .pk { --pw: min(40px, calc((100vh - 150px) / 3.6)); }
+  .pk-log, .pk-top, .cg-fine { display: none; }
+  .pk-opps { grid-template-columns: repeat(5, 1fr); }
+  .pk-opp { font-size: 0.7em; --cw: calc(var(--pw) * 0.5); }
+  .pk-felt { gap: 0.15em; padding: 0.25em; }
+  .pk-me { --cw: calc(var(--pw) * 0.9); }
+  .pk-opp:not(.show) .pk-cards { display: none; }
+  .pk-opp { padding: 0.15em 0.2em; gap: 0; }
+  .pk-ctl { flex-direction: row; flex-wrap: wrap; justify-content: center; align-items: center; gap: 0.3em 0.8em; padding: 0.2em 0; }
+  .pk-act .cg-btn { min-height: 2.3em; padding: 0.25em 0.7em; }
+  .pk-size .cg-btn.sm { min-height: 2em; }
+  .pk-mid { flex-direction: row; justify-content: center; gap: 0.8em; }
+  .pk-intro p { margin: 0.1em 0 0.3em; }
+  .pk .cg-msg { min-height: 1em; }
+}
+@media (pointer: coarse) { .cg-btn.sm { min-height: 2.6em; } .pk-slide { height: 2.8em; } }

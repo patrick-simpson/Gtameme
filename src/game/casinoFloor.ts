@@ -69,16 +69,16 @@ const REACH = 1.15;
 
 const TITLE: Record<CasinoKind, string> = {
   slots: 'Slots', blackjack: 'Blackjack', videopoker: 'Video poker', roulette: 'Roulette', craps: 'Craps',
-  baccarat: 'Baccarat', keno: 'Keno', wheel: 'The Big Wheel', telnet: 'Telnet Game Room', board: 'The board',
+  baccarat: 'Baccarat', keno: 'Keno', wheel: 'The Big Wheel', poker: "Texas Hold'em", telnet: 'Telnet Game Room', board: 'The board',
 };
 const VERB: Record<CasinoKind, string> = {
   slots: 'Play the slots', blackjack: 'Play blackjack', videopoker: 'Play video poker', roulette: 'Play roulette', craps: 'Play craps',
-  baccarat: 'Play baccarat', keno: 'Play keno', wheel: 'Spin the Big Wheel', telnet: 'Sit at a Telnet Game Room terminal', board: 'Read the board',
+  baccarat: 'Play baccarat', keno: 'Play keno', wheel: 'Spin the Big Wheel', poker: "Play Texas Hold'em", telnet: 'Sit at a Telnet Game Room terminal', board: 'Read the board',
 };
 const STANDING: CasinoKind[] = ['craps', 'wheel', 'board'];
 const CLOSE_UP: CasinoKind[] = ['slots', 'videopoker', 'telnet', 'keno'];
 /** Table games whose panel docks to the side on a wide screen so the table shows. */
-const TABLE_SIDE: CasinoKind[] = ['blackjack', 'roulette', 'craps', 'baccarat', 'wheel'];
+const TABLE_SIDE: CasinoKind[] = ['blackjack', 'roulette', 'craps', 'baccarat', 'wheel', 'poker'];
 const esc = (s: string): string => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c] ?? c);
 
 function seatOf(d: CasinoSeatDef): CasinoSeat {
