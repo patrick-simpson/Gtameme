@@ -27,6 +27,7 @@
 // at once), one instanced draw for the arc beads while aiming (registered with game.flip). Per frame with nobody in
 // a machine: a distance check against five points and the float ring's bob.
 
+import { obbSlices } from './obbSlices';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { Game } from '../core/game';
@@ -326,7 +327,10 @@ export class Launchers implements WorldPart {
       for (const sx of [-1, 1]) for (let i = 0; i < 4; i++) mv.add(new THREE.OctahedronGeometry(0.12, 0), trim, sx * 0.53, 0, 0.35 + i * 0.6, 0, 0, Math.PI / 4);
       mover.position.set(0, d.roof ? 1.85 : 1.72, 0);
       mover.rotation.x = -d.pitch;
-      g.col.addBoxC(d.x, d.z, d.roof ? 3.6 : 2.6, d.roof ? 3.6 : 2.6, y + 1.4, y - 0.5);
+      // Solid as drawn, turned to the heading (a 2.6-3.6 m square round it stood up to 3.8 m past the drawn parts, Dec 6):
+      // on the roof the turntable and the plinth with its two cheeks; on the sand the carriage between its wheels.
+      if (d.roof) { this.solid(d, y, -1.9, 1.9, -1.9, 1.9, 0.35, -0.5); this.solid(d, y, -1.1, 1.1, -1.0, 0.6, 2.1, -0.5); }
+      else this.solid(d, y, -1.15, 1.15, -1.5, 1.1, 1.4, -0.5);
     } else if (d.kind === 'trebuchet') {
       const W = M.wood, D = M.dark, I = M.iron;
       // Base: two long sills, cross ties, two A-frame towers carrying the axle 6 m up.
@@ -351,7 +355,9 @@ export class Launchers implements WorldPart {
       mv.add(new THREE.TorusGeometry(0.35, 0.06, 6, 14), M.rope, 0, 7.7, 0, 0, Math.PI / 2, 0);
       mover.position.set(0, 6.0, 0);
       s.rest = -2.35; s.arm = s.rest;
-      this.box(d, 3.4, 8.6, y + 2.2, y - 0.5);
+      // The sills low along their length, the A-frames to 2.2 m where their legs stand at waist height (the whole 3.4 x
+      // 8.6 m to 2.2 m stood 3.7 m out past the open frame, Dec 6).
+      this.solid(d, y, -1.5, 1.5, -4.2, 4.2, 0.4, -0.5); this.solid(d, y, -1.5, 1.5, -3.2, 3.2, 2.2, -0.5);
     } else {
       const W = this.paint(d.paint, 0.8), D = M.dark, I = M.iron, Wd = M.wood;
       // A mangonel: a low wheeled frame, a stop bar on two posts, a twisted-rope torsion bundle and a spoon arm.
@@ -416,6 +422,13 @@ export class Launchers implements WorldPart {
   private box(d: SiteDef, sx: number, sz: number, y1: number, y0: number): void {
     const turned = Math.abs(Math.sin(d.h)) > 0.7;
     this.game.col.addBoxC(d.x, d.z, turned ? sz : sx, turned ? sx : sz, y1, y0);
+  }
+
+  /** A collision box in a machine's own frame (x across, z along), turned to its heading (obbSlices.ts). */
+  private solid(d: SiteDef, y: number, x0: number, x1: number, z0: number, z1: number, y1: number, y0: number): void {
+    const c = Math.cos(d.h), sn = Math.sin(d.h), cs: number[] = [];
+    for (const [lx, lz] of [[x0, z0], [x1, z0], [x1, z1], [x0, z1]]) cs.push(d.x + lx * c + lz * sn, d.z - lx * sn + lz * c);
+    obbSlices(cs, (ax, az, bx, bz) => this.game.col.addBox(ax, az, bx, bz, y + y1, y + y0));
   }
 
   private sign(d: SiteDef): THREE.Object3D {
