@@ -14,6 +14,7 @@
 //   Fort Reluctance      the blockhouse in Lesser Tepid
 //   Lake Indecision      boat ramp, dock and camps on the south shore
 
+import { obbSlices } from './obbSlices';
 import type { WorldPart } from '../core/api';
 import { RNG } from '../core/util';
 import { DAM_Z, FOOTBRIDGE, FOOTBRIDGE_Z, LAKE, MAIN_Y, POND_Y, RAIL, riverX } from './mainland';
@@ -83,10 +84,21 @@ function portico(k: MainKit, f: Frame, a: number, b: number, yg: number, y: numb
 function civicSquare(k: MainKit, cx: number, cz: number, y: number, mz: number): void {
   const cv = civic!, col = k.game.col;
   cv.prop('sq_monument', cx, y, mz, 0);
-  col.addBox(cx - 2.2, mz - 2.2, cx + 2.2, mz + 2.2, y + 8.8, y - 1);
+  // Solid as the models are drawn (buildings.py sq_monument(), sq_memorial()): the monument's steps, die and shaft stacked;
+  // the memorial's platform, stele and its two wings swung 18 degrees back. One block each stood 2-7 m out past them (Dec 6).
+  for (const [h, top] of [[2.2, 0.4], [1.7, 0.8], [1.3, 3.3], [0.7, 8.8]]) col.addBox(cx - h, mz - h, cx + h, mz + h, y + top, y - 1);
   const wz = SQ.wz;
   cv.prop('sq_memorial', cx, y + 0.04, wz, 0);
-  col.addBox(cx - 4.2, wz - 1.6, cx + 4.2, wz + 0.4, y + 3.6, y - 1);
+  col.addBox(cx - 4.4, wz - 1.8, cx + 4.4, wz + 1.8, y + 0.34, y - 1);
+  col.addBox(cx - 0.8, wz - 0.3, cx + 0.8, wz + 0.3, y + 3.6, y - 1);
+  {
+    const sa = Math.sin(Math.PI / 10), ca = Math.cos(Math.PI / 10);
+    for (const sx of [-1, 1]) {
+      const cs: number[] = [];
+      for (const [lx, lz] of [[0, -0.22], [3, -0.22], [3, 0.22], [0, 0.22]]) cs.push(cx + sx * (0.85 + lx * ca), wz + lz - lx * sa);
+      obbSlices(cs, (ax, az, bx, bz) => col.addBox(ax, az, bx, bz, y + 1.94, y - 1));
+    }
+  }
   col.addProp(cx - 2.9, wz - 1.3, 0.12, y + 9.5, 'post', false); col.addProp(cx + 2.9, wz - 1.3, 0.12, y + 9.5, 'post', false);
   const seat = (x: number, z: number, rot: number): void => { cv.prop('sq_bench', x, y + 0.04, z, rot); col.addProp(x, z, 0.7, y + 0.9, 'bench', false); };
   for (const bz of SQ.benchZ) { seat(cx - 2.3, bz, Math.PI / 2); seat(cx + 2.3, bz + 5, -Math.PI / 2); }
@@ -120,7 +132,10 @@ function square(k: MainKit): void {
   k.F.cyl(cx, ry + 2.3, cz, 0.08, 0.03, 1.2, IRON, 5, false);
   const sa = (1.5 / 8) * TAU;
   k.F.box(cx + Math.cos(sa) * 4.6, y, cz + Math.sin(sa) * 4.6, 2, 0.66, 1.3, 0xb9b3a4, Math.PI / 2 - sa); k.F.box(cx + Math.cos(sa) * 5.5, y, cz + Math.sin(sa) * 5.5, 2, 0.33, 1.3, 0xb9b3a4, Math.PI / 2 - sa);
-  col.addBox(cx - 3.6, cz - 3.6, cx + 3.6, cz + 3.6, ry, y - 1);
+  // The drum to its floor, the posts, the steps: the bandstand is open (one block to the roof stood 6.8 m out, Dec 6).
+  col.addBox(cx - 3.6, cz - 3.6, cx + 3.6, cz + 3.6, by + 0.1, y - 1);
+  for (let i = 0; i < 8; i++) col.addProp(cx + Math.cos((i / 8) * TAU) * 3.9, cz + Math.sin((i / 8) * TAU) * 3.9, 0.12, ry, 'post', false);
+  for (const [rr, h] of [[4.6, 0.66], [5.5, 0.33]]) { const sx = cx + Math.cos(sa) * rr, sz = cz + Math.sin(sa) * rr; col.addBox(sx - 0.6, sz - 0.6, sx + 0.6, sz + 0.6, y + h, y - 1); }
 
   // The soldier's monument: a private of volunteers on a granite shaft, facing the bridge he did not live to see started.
   const mz = SQ.mz, BRONZE = 0x55685a;

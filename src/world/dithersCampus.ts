@@ -385,23 +385,48 @@ function collide(game: Game, r: R5, top: number, base: number): void {
   obbSlices(cs, (x0, z0, x1, z1) => game.col.addBox(x0, z0, x1, z1, top, base));
 }
 
-/**
- * The chapel's collision from the model's own plan (tools/blender/campus.py chapel(), model frame: x across, z out of the
- * front, y from the floor the game sets it on): the nave to its ridge, the fieldstone base 1 m wider all round and 2.2 m
- * high (the model's steps are drawn only), and the vestry on its side to its eaves. The massing's rectangles left the base
- * walk-through and stood 2-3 m off the vestry.
- */
-function chapelSolids(game: Game, h: HeroSpec): void {
+/** Boxes in a hero model's own frame (x across, z out of the front, y from the floor the game sets it on), placed as
+ * dithersHero.ts places the model: [x0, x1, z0, z1, top] down into the ground, or [.., top, bottom] for one overhead. */
+function heroSolids(game: Game, h: HeroSpec, list: number[][]): void {
   const c = Math.cos(h.yaw), s = Math.sin(h.yaw);
-  for (const [x0, x1, z0, z1, top] of [[-3.85, 3.85, -10.45, 10.45, 15.1], [-4.85, 4.85, -10.95, 14.05, 2.2], [3.65, 11.65, 5.1, 10.1, 8.4]]) {
+  for (const [x0, x1, z0, z1, top, bot] of list) {
     const cs: number[] = [];
     let lo = 1e9;
     for (const [mx, mz] of [[x0, z0], [x1, z0], [x1, z1], [x0, z1]]) {
       const x = h.x + mx * c + mz * s, z = h.z - mx * s + mz * c;
       cs.push(x, z); lo = Math.min(lo, groundAt(x, z));
     }
-    obbSlices(cs, (ax, az, bx, bz) => game.col.addBox(ax, az, bx, bz, h.y + top, lo - 1));
+    obbSlices(cs, (ax, az, bx, bz) => game.col.addBox(ax, az, bx, bz, h.y + top, bot === undefined ? lo - 1 : h.y + bot));
   }
+}
+
+/**
+ * The chapel's collision from the model's own plan (tools/blender/campus.py chapel()): the nave to its ridge, the
+ * fieldstone base 1 m wider all round and 2.2 m high (the model's steps are drawn only), and the vestry on its side to
+ * its eaves. The massing's rectangles left the base walk-through and stood 2-3 m off the vestry.
+ */
+function chapelSolids(game: Game, h: HeroSpec): void {
+  heroSolids(game, h, [[-3.85, 3.85, -10.45, 10.45, 15.1], [-4.85, 4.85, -10.95, 14.05, 2.2], [3.65, 11.65, 5.1, 10.1, 8.4]]);
+}
+
+/**
+ * The library's collision from the model's plan (campus.py library()), not the massing's three rectangles (the model's
+ * main block is 2.5 m longer and off centre, its pavilions sit elsewhere): the granite plinth 0.3 m out and 0.5 m high,
+ * the main block and the two front pavilions each to the roof's height 0.9 m in from the eaves (eaves at 13.1 m, as
+ * roofBox() in buildings.ts), the clock tower's brick shaft and clock stage, the pavilion chimneys, the portico's four
+ * columns and the entablature over them (overhead: the porch stays walkable). The granite steps are drawn only.
+ */
+function librarySolids(game: Game, h: HeroSpec): void {
+  const ey = 13.1, list: number[][] = [
+    [-11.1, 8.75, -8.2, 8.2, 0.5], [8.15, 13.65, -0.4, 13.5, 0.5], [-15.46, -10.46, -0.21, 13.69, 0.5],
+    [-10.8, 8.45, -7.9, 7.9, ey + 0.32],
+    [8.45, 13.35, -0.1, 13.2, ey + 1.3], [-15.16, -10.76, 0.09, 13.39, ey + 1.3],
+    [-3.1, 3.1, -2.1, 4.1, ey + 10], [-2.42, 2.42, -1.42, 3.42, ey + 18.3],
+    [-4.8, 4.8, 7.9, 11.4, 9.85, 8.6],
+  ];
+  for (const [x0, x1, z0] of [[8.45, 13.35, -0.1], [-15.16, -10.76, 0.09]]) { const xm = (x0 + x1) / 2; list.push([xm - 0.5, xm + 0.5, z0 + 0.8, z0 + 1.9, ey + 6.4]); }
+  for (let i = 0; i < 4; i++) { const x = -4 + i * 8 / 3; list.push([x - 0.5, x + 0.5, 10, 11, 8.6]); }
+  heroSolids(game, h, list);
 }
 
 export function buildDithersCampus(game: Game, mats: CityMaterials, parent: THREE.Object3D): WorldPart {
@@ -517,8 +542,9 @@ export function buildDithersCampus(game: Game, mats: CityMaterials, parent: THRE
     let yTop0 = 0;
     // The library and the chapel are Blender models (dithersHero.ts); the code-built massing stands in until they load.
     const hero = flags & 3 ? { W: C.W, F: C.F, yF: -1e9 } : null;
-    // The chapel model is not the massing's shape (its vestry sits 2-3 m off the second rectangle): chapelSolids() instead.
-    const chapel = !!hero && !(flags & 1);
+    // Neither model is its massing's shape (the chapel's vestry sits 2-3 m off the second rectangle, the library's block
+    // and pavilions are longer and elsewhere): chapelSolids() and librarySolids() from the models' plans instead.
+    const chapel = !!hero;
     if (hero) { C.W = new Buf(); C.F = new Buf(); }
     for (let ri = 0; ri < R.length; ri++) {
       const r = R[ri];
@@ -546,7 +572,11 @@ export function buildDithersCampus(game: Game, mats: CityMaterials, parent: THRE
       if (style === 0 && !lowRise) C.gable(r, yT, (rise = Math.max(2, Math.min(r.w, r.d) * 0.3)));
       else if (style === 4) C.gable(r, yT, (rise = 2.2), 0x7d8890, 0x8f98a2);
       else C.flatRoof(r, yT, style === 3 ? 0xcfc8b8 : 0x44474a, 0.2);
-      if (!chapel) collide(game, r, yT + rise, yLo - 1);
+      // Under a gable the solid stops at the roof's height 0.9 m in from the eaves (at most 60% of the rise), as
+      // buildings.ts roofBox(): to the ridge it stood up to 2.5 m out past the slopes, a bare wall seen from a lower
+      // wing's roof (Rebuttal Union, overhang check, Dec 6).
+      const half = Math.min(r.w, r.d) / 2, top = rise > 0.1 ? yT + rise * Math.min(0.6, 0.9 / Math.max(half, 0.9)) : yT + rise;
+      if (!chapel) collide(game, r, top, yLo - 1);
       if (ri === 0) {
         const ridge = yT + (style === 0 && !lowRise ? Math.max(2, Math.min(r.w, r.d) * 0.3) : 0);
         if (flags & 8) C.portico(r, yF, fl, h);
@@ -562,7 +592,7 @@ export function buildDithersCampus(game: Game, mats: CityMaterials, parent: THRE
       const r0 = R[0], c0 = Math.cos(r0.a), s0 = Math.sin(r0.a);
       const spec: HeroSpec = flags & 1 ? { name: 'library', x: r0.cx, y: hero.yF, z: r0.cz, yaw: -r0.a } : { name: 'chapel', x: r0.cx, y: hero.yF, z: r0.cz, yaw: Math.atan2(-c0, -s0) };
       heroes.push(spec);
-      if (spec.name === 'chapel') chapelSolids(game, spec);
+      if (spec.name === 'chapel') chapelSolids(game, spec); else librarySolids(game, spec);
     }
   }
 
