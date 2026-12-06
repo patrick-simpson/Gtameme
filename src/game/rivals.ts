@@ -56,11 +56,11 @@ const BAND = 0.07;
 /** Gap (meters along the route) at which the band is at full stretch. */
 const BAND_M = 260;
 /** No headway for this long: put back on the route. */
-const RECOVER_S = 6;
+const RECOVER_S = 4.5;
 /** Below this health a car would burn (weapons.ts): a rival's is held here. */
 const FLOOR = 24;
 /** After the player is done (finished or out), the rivals still running get this long to finish. */
-const LATE_S = 45;
+const LATE_S = 60;
 
 interface Rival {
   r: RivalRacer;
