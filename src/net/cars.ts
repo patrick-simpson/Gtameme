@@ -329,7 +329,7 @@ export class TownCars {
           // (Nobody drives away in a burnt out one, which is in the frames only to be seen.)
           if (v && !v.wreck && Math.hypot(v.x - r.x, v.z - r.z) < TAKE_REACH) {
             health = v.health;
-            if (!this.shared.police?.give(v)) tr.give(v);
+            if (!this.shared.police?.give(v) && !this.shared.fire?.give(v)) tr.give(v);
             vs.remove(v);
             ok = true;
           }

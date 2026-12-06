@@ -28,6 +28,7 @@ import { BusService } from '../sim/bus';
 import { RailService } from '../sim/rail';
 import { FerryService } from '../sim/ferry';
 import { Police } from '../sim/police';
+import { FireDept } from '../sim/fire';
 import { Post } from './post';
 import { flip } from './flip';
 import { ShaderWarmup } from './warmup';
@@ -225,6 +226,7 @@ export class Game {
     this.systems.push((this.fx = new Fx(this)), new Skids(this));
     this.systems.push(new Police(this));
     this.systems.push(this.player.weapons);
+    this.systems.push(new FireDept(this)); // push Dec 6 lane 4: fire that spreads, and the engines that answer it (sim/fire.ts)
     this.systems.push(new ProgressWorks(this));
     this.systems.push((this.todo = new ThingsToDo(this)));
     // Multiplayer (src/net/): inert, and no socket at all, unless a service URL is configured.

@@ -161,6 +161,8 @@ export class SharedTraffic {
   onOtherHit: ((b: Vehicle, cvx: number, cvz: number, rx: number, rz: number) => void) | null = null;
   /** The police's cars (police.ts). */
   police: CarOwner | null = null;
+  /** The Fire Department's engines (sim/fire.ts): the same kind of owner, after the police. */
+  fire: CarOwner | null = null;
   /** The cars scripts are holding for the other players, as drawn here (held.ts): solid in the host's streets like their own cars. */
   heldCars: (() => readonly Vehicle[]) | null = null;
 
@@ -274,6 +276,7 @@ export class SharedTraffic {
         };
         tr.handOver(let_go);
         this.police?.handOver(let_go);
+        this.fire?.handOver(let_go);
         this.stats.handovers++;
       } else tr.clearCars();
       this.clearHost();
@@ -286,6 +289,7 @@ export class SharedTraffic {
       for (const s of this.cars.values()) {
         g.vehicles.setShared(s.v, false);
         if (this.police?.adopt(s.v, s.wid, s.paint, want === 'host')) { this.stats.adopted++; continue; }
+        if (this.fire?.adopt(s.v, s.wid, s.paint, want === 'host')) { this.stats.adopted++; continue; }
         if (tr.adopt(s.v, s.wid, (s.cur.flags & TrafficFlag.Driverless) !== 0)) this.stats.adopted++;
         else { g.vehicles.remove(s.v); this.stats.dropped++; }
       }
@@ -360,6 +364,7 @@ export class SharedTraffic {
     this.burnt(now);
     // (The police first: when the town is full of cars, theirs are not the ones left out.)
     this.police?.each(add);
+    this.fire?.each(add);
     tr.eachShared(add);
     // Whole records first, then the numbers of the cars that have not moved since theirs.
     const order = this.order, still = this.still;
@@ -403,7 +408,7 @@ export class SharedTraffic {
       if ((v.health >= BURN_HEALTH && !v.wreck) || v.driver !== null || v.sunk || v.shared || v.removed || v.held) continue;
       // (A cruiser whose crew has this moment run from it is still on the Patrol's books: the Patrol hands it over
       // itself, under the number it has, so the town goes on seeing the same car.)
-      if (this.police?.has(v)) continue;
+      if (this.police?.has(v) || this.fire?.has(v)) continue;
       tr.abandon(v);
     }
   }
@@ -466,6 +471,7 @@ export class SharedTraffic {
     let car: Vehicle | null = null;
     this.traffic?.eachShared((w, v) => { if (w === wid) car = v; });
     if (!car) this.police?.each((w, v) => { if (w === wid) car = v; });
+    if (!car) this.fire?.each((w, v) => { if (w === wid) car = v; });
     return car;
   }
 

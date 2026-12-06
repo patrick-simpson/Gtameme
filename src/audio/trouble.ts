@@ -268,6 +268,7 @@ export class TroubleSounds {
   private fireV: Vehicle | null = null;
   private scanT = 0;
   private sirensOn = false;
+  private fireDept: { units: { v: Vehicle; state: string }[] } | null = null;
   private shots = 0; private wall = 0; private car = 0; private ground = 0;
 
   constructor(private readonly core: AudioCore, private readonly game: Game) {
@@ -354,7 +355,10 @@ export class TroubleSounds {
 
   /** Give the siren voices to the nearest cruisers with their bars lit. */
   private assign(): void {
-    const c = this.core, t = c.now, units = this.police && this.sirensOn ? this.police.units : null;
+    const c = this.core, t = c.now, cops = this.police && this.sirensOn ? this.police.units : null;
+    // The Fire Department's engines (sim/fire.ts) sound the same siren on their way.
+    const fire = this.fireDept ??= (this.game.systems.find((s) => (s as { tag?: string }).tag === 'fire') as unknown as { units: { v: Vehicle; state: string }[] } | undefined) ?? null;
+    const units = fire && fire.units.length ? (cops ? [...cops, ...fire.units] : fire.units) : cops;
     for (let i = this.sirens.length - 1; i >= 0; i--) {
       const s = this.sirens[i];
       let live = false;

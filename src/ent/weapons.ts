@@ -909,6 +909,8 @@ export class Weapons {
       const s = Math.sin(v.h), c = Math.cos(v.h), at = b.done ? 0 : v.hl * 0.6;
       f.x = v.x + s * at; f.z = v.z + c * at; f.y = v.y + v.spec.height * (b.done ? 0.5 : 0.62);
       if (b.done) continue;
+      // Put out before it went up (the Fire Department's water, sim/fire.ts): the fire goes and the fuse with it.
+      if (!told && v.health >= BURN_AT) { f.stop(); burns.splice(k, 1); continue; }
       if (told) {
         // Its owner's browser lights the fuse and says when: from then it burns out here as it does there.
         if (v.wreck) { b.done = true; b.t = 9; f.scale = 1.5; }
