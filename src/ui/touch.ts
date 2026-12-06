@@ -221,7 +221,7 @@ export class TouchUI {
     act('t-exit drive', '07', 'Exit', 'enter').id = 'exit';
     act('t-cam drive', '08', GLYPH.camera + '<small>Camera</small>', 'camera').id = 'cam';
     // The radio dial, over the horn: one tap, one station on (src/audio/radio.ts). Placed here, not in touch.css, beside its only use.
-    const radio = act('t-radio drive', '12', 'Radio', 'radio');
+    const radio = act('t-radio drive', '13', 'Radio', 'radio');
     radio.id = 'radio';
     radio.el.style.cssText = 'inset-inline-end:calc(var(--sr) + var(--u) * 3 + var(--g) * 2);bottom:calc(var(--sb) + var(--u) * 2.1 + var(--g));width:calc(var(--u) * 1.3);height:var(--u);font-size:calc(var(--u) * 0.27);';
     // Weapons: FIRE above JUMP (above the pedals at the wheel), AIM and SWAP beside it. Only when she has something to fire.
@@ -631,7 +631,9 @@ export class TouchUI {
     if (this.stickId >= 0) {
       // The thumb that ran to the car is still down. Re-centre the stick under
       // it instead of making it lift: the old push must not become steering.
-      this.ox = this.px; this.oy = this.py;
+      const r = this.radius + 4;
+      this.ox = Math.min(Math.max(this.px, r), innerWidth - r);
+      this.oy = Math.min(Math.max(this.py, r), innerHeight - r);
       this.stickApply();
     }
   }

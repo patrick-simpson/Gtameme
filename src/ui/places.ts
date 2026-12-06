@@ -101,6 +101,7 @@ export class PlacesPanel {
     skipSameHtml(this.list); skipSameHtml(this.sel);
     this.chips.innerHTML = [`<button type="button" class="pl-chip on" data-cat="">All</button>`, `<button type="button" class="pl-chip pl-ntchip" data-cat="notice"><i style="background:#e4a11b"></i>Notice</button>`, `<button type="button" class="pl-chip pl-gigchip" data-cat="gigs"><i style="background:#2a9d8f"></i>Gigs</button>`, `<button type="button" class="pl-chip pl-evchip" data-cat="events"><i style="background:#b3262e"></i>Events</button>`, `<button type="button" class="pl-chip pl-phchip" data-cat="photos"><i style="background:#6a4c93"></i>Photos</button>`, ...(STREETS_NEW ? [`<button type="button" class="pl-chip pl-fdchip" data-cat="finds"><i style="background:#f0c419"></i>Finds</button>`] : []), ...(this.todo.townsfolk.on ? [`<button type="button" class="pl-chip pl-tfchip" data-cat="folk"><i style="background:#e07a3a"></i>Townsfolk</button>`] : []), ...(this.todo.project.on ? [`<button type="button" class="pl-chip pl-pjchip" data-cat="project"><i style="background:#2f5d4a"></i>Project</button>`] : []), `<button type="button" class="pl-chip pl-hubchip" data-cat="hubs"><i style="background:#e4572e"></i>Cab stops</button>`, ...(STATIONS.length ? [`<button type="button" class="pl-chip pl-railchip" data-cat="rail"><i style="background:#2a7a45"></i>Train stations</button>`] : []), ...(STREETS_NEW ? [`<button type="button" class="pl-chip pl-ferrychip" data-cat="ferry"><i style="background:#1d5566"></i>Ferry</button>`] : []), ...CATEGORIES.map((c) => `<button type="button" class="pl-chip" data-cat="${c}"><i style="background:${CAT_COLOR[c]}"></i>${esc(CATEGORY_NAME[c])}</button>`)].join('');
 
+    this.chips.querySelectorAll('.pl-chip').forEach((c) => { c.setAttribute('role', 'tab'); c.setAttribute('aria-selected', String(c.classList.contains('on'))); });
     (el.querySelector('.pl-tab') as HTMLElement).addEventListener('click', () => this.fold(!el.classList.contains('fold')));
     this.foot.addEventListener('click', (e) => { if ((e.target as HTMLElement).closest('.pl-ant')) { this.todo.events.setWearing(!this.todo.events.wearingAntlers); this.refresh(); } });
     // The Events list counts down on the wall clock, paused or not.
@@ -125,7 +126,7 @@ export class PlacesPanel {
       this.notice = b.dataset.cat === 'notice';
       this.gigSel = null;
       this.cat = this.hub || this.rail || this.ferry || this.gigs || this.events || this.photos || this.finds || this.folk || this.project || this.notice ? null : ((b.dataset.cat || null) as Category | null);
-      this.chips.querySelectorAll('.pl-chip').forEach((c) => c.classList.toggle('on', c === b));
+      this.chips.querySelectorAll('.pl-chip').forEach((c) => { c.classList.toggle('on', c === b); c.setAttribute('aria-selected', String(c === b)); });
       this.refresh();
     });
     this.list.addEventListener('click', (e) => {

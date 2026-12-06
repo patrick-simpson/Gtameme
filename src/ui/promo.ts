@@ -192,15 +192,19 @@ export class Promo {
 
   /** The pause menu's footer gets a "Watch the trailer" button, added whenever the menu is built. */
   private watchMenu(): void {
+    let done = false;
     const add = (): void => {
+      if (done) return;
       const ft = document.querySelector('.mn-ft');
-      if (!ft || ft.querySelector('.pr-menu')) return;
+      if (!ft) return;
+      if (ft.querySelector('.pr-menu')) { done = true; return; }
       const b = document.createElement('button');
       b.type = 'button';
       b.className = 'mn-btn pr-menu';
       b.textContent = 'Watch the trailer';
       b.addEventListener('click', (e) => { e.stopPropagation(); this.replay(); });
       ft.appendChild(b);
+      done = true;
     };
     // The menu is built when the game first pauses; look for its footer then (not on every change to the page).
     this.game?.on('pause', () => setTimeout(add, 0));

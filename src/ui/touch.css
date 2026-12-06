@@ -1,3 +1,5 @@
+:root { --dvh: 100vh; }
+@supports (height: 100dvh) { :root { --dvh: 100dvh; } }
 /* Touch controls: flat stamped keys in the Harbor Authority paperwork style.
    Square corners, a 2 px bone rule, ink fill; a pressed key inverts. */
 
@@ -309,7 +311,7 @@
 
 /* Large. Right-handed: REPLAY, PHOTO, EMOTE and CHAT move to a column at the left edge (clear of the stick ring and under the stat chips), so the right edge, where the pedals and FIRE stack up, can grow. Both: the height is held so the key stacks stop short of the radar and the notice card. */
 #touch.big {
-  --u: max(clamp(56px, 16vmin, 88px), min(calc(clamp(56px, 16vmin, 88px) * 1.2), calc((100vh - 140px) / 3.15)));
+  --u: max(clamp(56px, 16vmin, 88px), min(calc(clamp(56px, 16vmin, 88px) * 1.2), calc((var(--dvh) - 140px) / 3.15)));
 }
 /* The on-foot FIRE key is a little shorter at Large, so FIRE over JUMP clears the notice card on the right and the radar's chips on the left. */
 #touch.big.foot .t-fire { height: calc(var(--u) * 1.1); }

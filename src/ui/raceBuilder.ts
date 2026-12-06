@@ -165,7 +165,7 @@ export class RaceBuilderPanel {
     const town = this.builder.link?.entries() ?? [];
     const pages = this.el.querySelector('.rb-pages') as HTMLElement;
     pages.innerHTML = ([['build', 'Build'], ['mine', `My races ${this.builder.personal.length}/${MAX_PERSONAL}`], ['town', `Town Races ${town.length}`]] as [Page, string][])
-      .map(([k, t]) => `<button type="button" class="pl-chip${this.page === k ? ' on' : ''}" data-page="${k}">${esc(t)}</button>`).join('');
+      .map(([k, t]) => `<button type="button" role="tab" aria-selected="${this.page === k}" class="pl-chip${this.page === k ? ' on' : ''}" data-page="${k}">${esc(t)}</button>`).join('');
     if (this.page === 'build') this.renderBuild();
     else this.renderList();
   }
