@@ -108,11 +108,17 @@ try {
     await carAt(A, solo.start.x, solo.start.z, Math.atan2(solo.first.x - solo.start.x, solo.first.z - solo.start.z));
     await sleep(1500);
     const pr = await A.prompt();
-    check(!!pr && /^\[G\] Race: "The Ledger Loop"/.test(pr), 'alone at a marker: "[G] Race" with par and the record', pr);
+    check(!!pr && /^\[G\] Race: "The Ledger Loop"/.test(pr) && / rivals \(\[H\] time trial alone\)/.test(pr), 'alone at a marker: "[G] Race" with par, the record and rivals', pr);
+    // (Dec 6: a race started alone has AI rivals; H makes it a plain time trial, which this step is about. tools/race/rivals.mjs runs the rivals.)
+    await A.key('KeyH');
+    await sleep(400);
+    const pr2 = await A.prompt();
+    check(!!pr2 && /time trial \(\[H\] add rivals\)/.test(pr2), 'H at the marker: a time trial alone', pr2);
     await A.key('KeyG');
     const g = await A.rwait((r) => r.phase === 'grid', 5000);
     check(!!g && g.racers.length === 1, 'alone: G goes straight to the grid (one racer)', g ? `${g.phase}, ${g.racers.length}` : 'no grid');
-    await drive(A, 26, 0);
+    // (22 m/s: 26 covered the Ledger Loop under 40% of par, which the stewards now refuse: race.ts, Dec 5.)
+    await drive(A, 22, 0);
     const done = await A.rwait((r) => r.phase === 'podium', 60000, 500);
     const rs = done ? done.results : [];
     check(!!done && rs.length === 1 && rs[0].how === 1 && rs[0].total > 0, 'solo time trial finished: the podium card', done ? JSON.stringify(rs) : 'never');
