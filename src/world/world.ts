@@ -106,6 +106,7 @@ export class World implements WorldApi {
     this.mats.setEnv(this.game.scene.environment);
     const town = this.game.sky?.town;
     this.mats.setGlassEnv(town?.texture ?? null, town?.cubeTexture ?? null);
+    this.mats.setTownCube(town?.cubeTexture ?? null);
     for (const p of this.parts) p.update?.(dt);
   }
 

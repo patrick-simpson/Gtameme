@@ -27,7 +27,7 @@ import { Snowfall } from '../fx/snow';
 installSnowCover(true);
 import { RNG, clamp01, lerp, smooth } from '../core/util';
 import { WATER_Y } from './plan';
-import { TownReflections, urbanAt } from './townRefl';
+import { TownReflections, reflAt } from './townRefl';
 
 // ── Time-of-day palette ──────────────────────────────────────────────────────
 
@@ -1089,8 +1089,11 @@ export class Sky implements SkyApi {
     s[12] = (u.uCover.value as number) * 0.5; s[13] = this.sunDir.x * 0.2; s[14] = this.sunDir.y * 0.2;
     s[15] = Math.min(1, (u.uHaze.value as number)) * 0.5;
     // Where the eye is: the town's picture fades out away from the city's blocks (townRefl.ts).
-    const eye = this.game.camera.position, urban = this.town ? urbanAt(this.game.plan?.districtAt(eye.x, eye.z) ?? null) : 1;
-    s[16] = urban * 0.6;
+    // On the mainland it is Tepid Falls's own picture instead (reflAt), crossing over along the bridge.
+    const eye = this.game.camera.position;
+    const where = this.town ? reflAt(this.game.plan?.districtAt(eye.x, eye.z) ?? null, eye.z, this.town.fallsReady) : null;
+    const urban = where?.urban ?? 1, falls = where?.falls ?? 0;
+    s[16] = urban * 0.6 + falls * 0.9;
     let d = 0;
     for (let i = 0; i < s.length; i++) d += Math.abs(s[i] - e[i]);
     const now = performance.now();
@@ -1120,7 +1123,7 @@ export class Sky implements SkyApi {
     const golden = (1 - dark) * smooth((sy + 0.04) / 0.1) * (1 - smooth((sy - 0.14) / 0.24)) * clamp01(sunny * 1.4 - 0.2);
     const storm = clamp01(0.75 * (1 - sunny)) * (1 - 0.6 * dark), k = 1 - storm, m = this.mood;
     m[0] = Math.max(0, 1 - golden - dark) * k; m[1] = golden * k; m[2] = dark * k; m[3] = storm;
-    this.town?.refresh(r, this.envCube.texture, m, urban);
+    this.town?.refresh(r, this.envCube.texture, m, urban, falls);
     this.envRT = this.pmrem.fromCubemap(this.envCube.texture, this.envRT);
     g.scene.environment = this.envRT.texture;
     this.faceFog(g.camera);

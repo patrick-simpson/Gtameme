@@ -131,6 +131,9 @@ export class CityMaterials {
   private soakLow: [THREE.MeshLambertMaterial, number, number][] = [];
   /** 0..1 for the puddle shader on the roads; one object shared by every program that reads it. */
   private wetU = { value: 0 };
+  /** The town's pre-made reflection as a plain mipmapped cube (townRefl.ts cubeTexture) for wet roads, and 1 once it is set. */
+  private townU: { value: THREE.Texture | null } = { value: null };
+  private townK = { value: 0 };
   private std: THREE.MeshStandardMaterial[] = [];
 
   constructor(readonly tex: Textures, readonly quality: Quality) {
@@ -224,7 +227,32 @@ export class CityMaterials {
 
   private soaks(s: Surface, wetRough: number, darken: number, tone = 1, puddles = false): void {
     // The low preset's ground has no roughness to turn down: it only goes darker, which is most of what reads as wet.
-    if (s instanceof THREE.MeshLambertMaterial && look.atmo) { this.soakLow.push([s, darken * 1.15, s.color.r]); return; }
+    const wet = this.wetU, town = this.townU, townK = this.townK;
+    if (s instanceof THREE.MeshLambertMaterial && look.atmo) {
+      this.soakLow.push([s, darken * 1.15, s.color.r]);
+      if (!puddles) return;
+      // Low's roads (shine lane, Dec 6): matte Lambert with no roughness sheet, so the water is drawn here. A film over
+      // the whole road mirrors the town's picture by Schlick's fresnel (little straight down, most of it at a glance
+      // down the street), and puddles from a two-octave value noise on the ground's own position stand sharper and
+      // stronger in it. One cube look-up and a few hashes a road pixel, and nothing at all while the road is dry.
+      s.onBeforeCompile = (sh) => {
+        sh.uniforms.uWet = wet; sh.uniforms.uTownCube = town; sh.uniforms.uTownK = townK;
+        sh.fragmentShader = 'uniform float uWet, uTownK;\nuniform samplerCube uTownCube;\n' + WET_NOISE + sh.fragmentShader
+          .replace('#include <opaque_fragment>', `if ( uWet > 0.0 ) {
+            vec3 vv = normalize( vViewPosition );
+            vec3 wp = ( vec4( - vViewPosition, 0.0 ) * viewMatrix ).xyz + cameraPosition;
+            float puddle = uWet * smoothstep( 0.66 - 0.06 * uWet, 0.72 - 0.06 * uWet, wetNoise( wp.xz ) );
+            vec3 rn = normalize( normal );
+            vec3 rv = inverseTransformDirection( reflect( - vv, rn ), viewMatrix );
+            float fr = 0.04 + 0.96 * pow( 1.0 - saturate( dot( rn, vv ) ), 5.0 );
+            vec3 tr = textureLod( uTownCube, rv, mix( 2.5, 1.0, puddle ) ).rgb;
+            float a = uTownK * ( uWet * fr * 0.75 + puddle * ( 0.08 + 0.55 * fr ) );
+            outgoingLight = outgoingLight * ( 1.0 - 0.35 * puddle ) * ( 1.0 - a ) + tr * a;
+          }
+          #include <opaque_fragment>`);
+      };
+      return;
+    }
     if (!(s instanceof THREE.MeshStandardMaterial)) return;
     this.soak.push([s, s.roughness, s.roughness * wetRough, darken, s.envMapIntensity, tone]);
     s.color.setScalar(tone);
@@ -233,10 +261,22 @@ export class CityMaterials {
     // smooth (tire ruts, tar, paint, the broad polished patches) it stands as a film: flat, dark
     // and mirror-smooth. The wetter the road, the further up the sheet the water reaches. All
     // three roads share one program because the hook's text is the same.
-    const wet = this.wetU;
+    // The water mirrors the town, not the bare sky (shine lane, Dec 6): the reflection three.js took from the sky's
+    // map is swapped, as the road wets, for the town's pre-made picture (townRefl.ts) read from its mipmaps, sharp in
+    // a puddle and softer through the rougher film. three.js's own split-sum term then gives it the fresnel: faint
+    // straight down, strong down the street. Diffuse light is left on the sky's map, so a dry road looks as it did.
     s.onBeforeCompile = (sh) => {
-      sh.uniforms.uWet = wet;
-      sh.fragmentShader = 'uniform float uWet;\n' + sh.fragmentShader
+      sh.uniforms.uWet = wet; sh.uniforms.uTownCube = town; sh.uniforms.uTownK = townK;
+      sh.fragmentShader = 'uniform float uWet, uTownK;\nuniform samplerCube uTownCube;\n' + sh.fragmentShader
+        .replace('#include <lights_fragment_maps>', `#include <lights_fragment_maps>
+          #if defined( USE_ENVMAP ) && defined( RE_IndirectSpecular )
+            if ( uWet * uTownK > 0.0 ) {
+              vec3 rv = reflect( - geometryViewDir, geometryNormal );
+              rv = inverseTransformDirection( normalize( mix( rv, geometryNormal, material.roughness * material.roughness ) ), viewMatrix );
+              vec3 tr = textureLod( uTownCube, rv, material.roughness * 8.0 ).rgb * envMapIntensity;
+              radiance = mix( radiance, tr, uWet * uTownK );
+            }
+          #endif`)
         .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
           float puddle = 0.0;
           #ifdef USE_ROUGHNESSMAP
@@ -306,6 +346,13 @@ export class CityMaterials {
    * 15% of the picture added, one cube look-up a pixel and one more program. `cube` is the same picture unblurred:
    * three.js reads only a plain cube in a Lambert material (a prefiltered map gives it nothing).
    */
+  /** Wet roads mirror the town's pre-made picture (townRefl.ts cubeTexture, mipmapped) on every preset; null: the sky alone. */
+  setTownCube(cube: THREE.Texture | null): void {
+    if (this.townU.value === cube) return;
+    this.townU.value = cube;
+    this.townK.value = cube ? 1 : 0;
+  }
+
   setGlassEnv(env: THREE.Texture | null, cube: THREE.Texture | null): void {
     if (this.glassEnv === env || this.quality.name === 'high') return;
     this.glassEnv = env;
@@ -324,6 +371,17 @@ export class CityMaterials {
     ];
   }
 }
+
+/** Low's puddles: a two-octave value noise over the ground (metres), 0..1, puddles a few metres across. */
+const WET_NOISE = /* glsl */ `
+float wetHash( vec2 p ) { return fract( sin( dot( p, vec2( 127.1, 311.7 ) ) ) * 43758.5453 ); }
+float wetValue( vec2 p ) {
+  vec2 i = floor( p ), f = fract( p );
+  f = f * f * ( 3.0 - 2.0 * f );
+  return mix( mix( wetHash( i ), wetHash( i + vec2( 1.0, 0.0 ) ), f.x ), mix( wetHash( i + vec2( 0.0, 1.0 ) ), wetHash( i + 1.0 ), f.x ), f.y );
+}
+float wetNoise( vec2 p ) { return 0.65 * wetValue( p * 0.23 ) + 0.35 * wetValue( p * 0.71 + 17.0 ); }
+`;
 
 export function makeMaterials(tex: Textures, q: Quality): CityMaterials {
   return new CityMaterials(tex, q);

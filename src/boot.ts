@@ -115,9 +115,9 @@ const hooks = {
   /** tools/refl/bake.mjs: photograph the town round (x, y, z) for the pre-made reflections (world/townRefl.ts). */
   captureTown(x: number, y: number, z: number, size = 128) { return captureTown(game, x, y, z, size); },
   /** The town reflection's state: pictures in, and the sun's height (for picking golden hour). */
-  townRefl(bench = 0): { ready: boolean; sunY: number; count: number; ms: number } {
+  townRefl(bench = 0): { ready: boolean; falls: boolean; sunY: number; count: number; ms: number } {
     const t = game.sky.town;
-    return { ready: !!t?.ready, sunY: +game.sky.sunDir.y.toFixed(3), count: t?.count ?? 0, ms: t && bench > 0 ? +t.bench(game.renderer, bench).toFixed(3) : 0 };
+    return { ready: !!t?.ready, falls: !!t?.fallsReady, sunY: +game.sky.sunDir.y.toFixed(3), count: t?.count ?? 0, ms: t && bench > 0 ? +t.bench(game.renderer, bench).toFixed(3) : 0 };
   },
   /** Pin the camera for a screenshot: view(x, y, z, tx, ty, tz). Call view() with no arguments to release it. */
   view(x?: number, y?: number, z?: number, tx = 0, ty = 0, tz = 0): void {
