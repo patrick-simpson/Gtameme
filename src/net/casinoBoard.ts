@@ -30,11 +30,11 @@ export const CASINO_FACT_TOP = 'casino.1';
 export const CASINO_TOHOST_KIND = 201;
 export const RECENT_MAX = 12, TOP_MAX = 5;
 /** Game indexes: append only (4 bits). */
-export const CASINO_GAMES = ['slots', 'blackjack', 'videopoker', 'roulette', 'craps', 'baccarat', 'keno', 'wheel'] as const;
+export const CASINO_GAMES = ['slots', 'blackjack', 'videopoker', 'roulette', 'craps', 'baccarat', 'keno', 'wheel', 'poker'] as const;
 /** The most a play of that game can win in net dollars from a $500 round (the table limit in all): keno 10 of 10 pays 50000 for 1, a
  * slot's free spins can stack past one spin's top line (1450 for 1 on 500), the rest are the pay table's best times 500 with room. */
 export const CASINO_MAX_WIN: Record<(typeof CASINO_GAMES)[number], number> = {
-  slots: 15_000_000, blackjack: 5000, videopoker: 400_000, roulette: 20_000, craps: 50_000, baccarat: 6000, keno: 25_000_000, wheel: 20_000,
+  slots: 15_000_000, blackjack: 5000, videopoker: 400_000, roulette: 20_000, craps: 50_000, baccarat: 6000, keno: 25_000_000, wheel: 20_000, poker: 2500,
 };
 export const CASINO_MAX_LOSS = 2000;
 export const OFFER_GAP_MS = 2000, SEND_GAP_MS = 2100;

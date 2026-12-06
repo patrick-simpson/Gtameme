@@ -18,7 +18,7 @@ import type { CasinoGame, CasinoPlay } from './casinoFloor';
 /** One line of either list, ready to draw. */
 export interface BoardLine { name: string; game: string; net: number; me: boolean }
 
-const GAME_WORD: Record<string, string> = { slots: 'Slots', blackjack: 'Blackjack', videopoker: 'Video poker', roulette: 'Roulette', craps: 'Craps', baccarat: 'Baccarat', keno: 'Keno', wheel: 'Big Wheel' };
+const GAME_WORD: Record<string, string> = { slots: 'Slots', blackjack: 'Blackjack', videopoker: 'Video poker', roulette: 'Roulette', craps: 'Craps', baccarat: 'Baccarat', keno: 'Keno', wheel: 'Big Wheel', poker: "Hold'em" };
 const gameWord = (k: string): string => GAME_WORD[k] ?? k;
 export const dollars = (n: number): string => `${n > 0 ? '+' : n < 0 ? '-' : ''}$${Math.abs(Math.round(n)).toLocaleString('en-US')}`;
 const esc = (s: string): string => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c] ?? c);

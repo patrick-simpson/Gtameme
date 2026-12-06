@@ -24,7 +24,7 @@ import { prime } from '../core/warmup';
 import { CS } from './casinoSite';
 import LAYOUT from './casinoLayout.json';
 
-export type CasinoKind = 'slots' | 'blackjack' | 'videopoker' | 'roulette' | 'craps' | 'baccarat' | 'keno' | 'wheel' | 'telnet' | 'board';
+export type CasinoKind = 'slots' | 'blackjack' | 'videopoker' | 'roulette' | 'craps' | 'baccarat' | 'keno' | 'wheel' | 'poker' | 'telnet' | 'board';
 /** A place to play, in the casino frame: where the player sits (x, z), facing h, and the camera [x, y, z, tx, ty, tz]. */
 export interface CasinoSeatDef { id: string; kind: CasinoKind; x: number; z: number; h: number; cam: number[]; title?: string }
 interface Folk { x: number; z: number; h: number; pose: 'sit' | 'stand'; y?: number; role: string; seat?: string }

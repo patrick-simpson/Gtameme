@@ -518,6 +518,11 @@ def poker(m, lit, x, z, h):
     text_into(d, "HOLD'EM", 0.04, 0.2, lambda x, y, z: (1.0 + x, T + 0.14 + y, 0.053 + z * 0.1), 0x2a1a0a, 0x2a1a0a, A_PLAIN, 0.0, 1)
     merge(m, d, fn)
     chairs = LAY['props']['chair'][-8:]
+    for n, k in enumerate((0, 2, 4, 5, 7)):                                   # the player's places (Texas Hold'em, game/casino/poker.ts)
+        qx, qz, qh = chairs[k]
+        ux, uz = qx - x, qz - z
+        ul = (ux * ux + uz * uz) ** 0.5
+        seat(f'pk-{n + 1}', 'poker', qx, qz, qh, [qx + ux / ul, 2.75, qz + uz / ul, x, 0.7, z], "Texas Hold'em")
     dx, _, dz = fn(0, 0, -1.2)
     LAY['folk'].append({'x': r2(dx), 'z': r2(dz), 'h': r2(h), 'pose': 'stand', 'role': 'dealer'})
     for k in (1, 3, 6):
