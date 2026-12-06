@@ -36,13 +36,16 @@ const args = process.argv.slice(2), opt = {};
 for (let i = 0; i < args.length; i++) { const k = args[i].replace(/^--/, ''); opt[k] = args[i + 1] !== undefined && !args[i + 1].startsWith('--') ? args[++i] : true; }
 const only = opt.only ? String(opt.only).split(',') : ['inventory', 'load', 'scenes'];
 const QS = String(opt.q ?? 'auto,low,medium,high').split(',');
-const SECS = Number(opt.secs ?? 8), CPU = Number(opt.cpu ?? 4);
+// --desktop: a 1280x720 laptop window, no CPU throttle, no network throttle (the desktop half of a load comparison).
+// --distdir <dir>: serve another build folder than dist/ (a before-build kept aside).
+const SECS = Number(opt.secs ?? 8), CPU = Number(opt.cpu ?? (opt.desktop ? 1 : 4));
 const OUT = path.resolve(ROOT, String(opt.out ?? 'tools/phone/baseline.json'));
 const ADB = 'C:/Users/User/AppData/Local/Android/Sdk/platform-tools/adb.exe';
 const FAST4G = { offline: false, latency: 165, downloadThroughput: 9 * 1024 * 1024 / 8, uploadThroughput: 1.5 * 1024 * 1024 / 8 };
 // Pixel-class, landscape (what the game is played in).
-const DEVICE = { viewport: { width: 915, height: 412 }, deviceScaleFactor: 2.625, isMobile: true, hasTouch: true,
+const PHONE = { viewport: { width: 915, height: 412 }, deviceScaleFactor: 2.625, isMobile: true, hasTouch: true,
   userAgent: 'Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36' };
+const DEVICE = opt.desktop ? { viewport: { width: 1280, height: 720 }, deviceScaleFactor: 1, isMobile: false, hasTouch: false } : PHONE;
 const KTXQ = (opt.ktx !== undefined && String(opt.ktx) === '0' ? '&ktx=0' : '')
   // --grade 0: the film look of quality-dec4 unit 9 off (core/look.ts), for its before-numbers.
   + (opt.grade !== undefined && String(opt.grade) === '0' ? '&grade=0' : '')
@@ -99,7 +102,7 @@ async function sourceServer() {
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'application/javascript', '.css': 'text/css', '.glb': 'model/gltf-binary', '.webp': 'image/webp', '.woff2': 'font/woff2', '.png': 'image/png', '.svg': 'image/svg+xml', '.json': 'application/json', '.wasm': 'application/wasm', '.mp3': 'audio/mpeg', '.ogg': 'audio/ogg', '.ktx2': 'image/ktx2' };
 const ZIP = new Set(['.html', '.js', '.css', '.glb', '.svg', '.json', '.wasm']);
 async function distServer() {
-  const DIST = path.join(ROOT, 'dist'), zipped = new Map(), sent = { files: 0, bytes: 0, byExt: {}, raw: 0 };
+  const DIST = path.resolve(ROOT, String(opt.distdir ?? 'dist')), zipped = new Map(), sent = { files: 0, bytes: 0, byExt: {}, raw: 0 };
   const srv = http.createServer((req, res) => {
     let p = decodeURIComponent(new URL(req.url, 'http://x').pathname); if (p.endsWith('/')) p += 'index.html';
     const file = path.join(DIST, p);
@@ -135,7 +138,7 @@ const errorsOf = (page) => { const e = []; page.on('pageerror', (x) => e.push(St
 async function loadRun(q) {
   const srv = await distServer(), b = await openPage(), errors = errorsOf(b.page);
   try {
-    await b.cdp.send('Network.enable'); await b.cdp.send('Network.emulateNetworkConditions', FAST4G);
+    await b.cdp.send('Network.enable'); if (!opt.desktop) await b.cdp.send('Network.emulateNetworkConditions', FAST4G);
     await b.cdp.send('Network.setCacheDisabled', { cacheDisabled: true });
     const t0 = Date.now();
     await b.page.goto(`${srv.url}/index.html?net=0&save=0${KTXQ}${q === 'auto' ? '' : '&q=' + q}`, { waitUntil: 'commit', timeout: 120000 });

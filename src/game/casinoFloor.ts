@@ -21,7 +21,7 @@ import { save } from './save';
 import { myName, nameText } from '../net/names';
 import { CS } from '../world/casinoSite';
 import { CASINO_LAYOUT, type CasinoKind, type CasinoSeatDef } from '../world/casinoInterior';
-import { registerCasinoGames } from './casino';
+import { prefetch } from '../core/lazy';
 import { celebrate } from './casino/common';
 
 export type { CasinoKind } from '../world/casinoInterior';
@@ -142,7 +142,9 @@ export class CasinoFloor {
   constructor(private readonly game: Game, private readonly idle: () => boolean) {
     for (const k of Object.keys(TITLE) as CasinoKind[]) if (k !== 'telnet') this.games.set(k, new Placeholder(k, TITLE[k]));
     this.games.set('telnet', new TelnetCard());
-    registerCasinoGames(this);
+    // The games pack (game/casino/*, about 150 kB) is its own script: fetched in idle time after the start, or at once
+    // if she sits down before that. The placeholders hold the seats until it has run.
+    prefetch(() => this.loadGames());
     this.back = document.createElement('div'); this.back.className = 'nl-back cf-back';
     const card = document.createElement('div'); card.className = 'nl-card cf-card';
     this.head = document.createElement('div'); this.head.className = 'cf-head';
@@ -170,6 +172,14 @@ export class CasinoFloor {
     addEventListener('pagehide', () => { if (this.seat) this.leave(); });
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden' && this.seat && this.seat.kind !== 'telnet') this.leave(); });
     addEventListener('popstate', () => { if (this.seat && this.pushed) { this.pushed = false; this.leave(); } });
+  }
+
+  private pack: Promise<void> | null = null;
+  private packed = false;
+  /** Fetch and register the games pack (game/casino/index.ts). Safe to call any number of times. */
+  loadGames(): Promise<void> {
+    return this.pack ??= import('./casinoGames').then((m) => { m.registerCasinoGames(this); this.packed = true; })
+      .catch((e: unknown) => { this.pack = null; throw e; });
   }
 
   /** Units 3-5b: put a real game in place of a placeholder. */
@@ -238,10 +248,20 @@ export class CasinoFloor {
     this.back.classList.add('on');
     this.drawHead();
     this.body.innerHTML = '';
+    if (this.packed || s.kind === 'board') this.openGame(s);
+    else {
+      // Sat down before the idle fetch got here: the dealer shuffles for the moment the pack takes to arrive.
+      this.body.innerHTML = '<p class="nl-sub">The dealer is shuffling&hellip;</p>';
+      this.loadGames().catch((e: unknown) => console.warn('casino games failed to load', e))
+        .finally(() => { if (this.seat === s && !this.current) { this.body.innerHTML = ''; this.openGame(s); } });
+    }
+    try { history.pushState({ casino: s.id }, ''); this.pushed = true; } catch { this.pushed = false; }
+  }
+
+  private openGame(s: CasinoSeat): void {
     const game = this.games.get(s.kind) ?? new Placeholder(s.kind, TITLE[s.kind]);
     this.current = game;
     try { game.open(this.body, this.ctx(s)); } catch (e) { console.warn('casino game failed to open', e); this.body.textContent = 'This table is closed for a moment.'; }
-    try { history.pushState({ casino: s.id }, ''); this.pushed = true; } catch { this.pushed = false; }
   }
 
   /** Stand up: close the game, put the camera back on her, give the controls back. */

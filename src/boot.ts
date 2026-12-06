@@ -19,6 +19,7 @@ import { title, titleAt } from './ui/title';
 import { promo } from './ui/promo';
 import { cloud } from './core/cloud';
 import { fpsReadout } from './core/gfx';
+import { startPrefetch } from './core/lazy';
 import type { Weather } from './core/api';
 import type { VehicleKind } from './ent/vehicleSpecs';
 
@@ -204,6 +205,8 @@ game.init((f, label) => title.progress(rule(f), label)).then(async () => {
   hooks.boot.openingIn = await assets.opening(HOLD_MS, () => title.progress(rule(1), arrived() ? 'Unloading' + arrived() : 'Unpacking the crates'));
   hooks.boot.playableAt = Math.round(performance.now());
   title.ready();
+  // The split-off scripts (core/lazy.ts: the casino's games, ...) follow in idle time.
+  startPrefetch();
 }).catch((err: unknown) => {
   hooks.error = String((err as Error)?.stack ?? err);
   console.error(err);
