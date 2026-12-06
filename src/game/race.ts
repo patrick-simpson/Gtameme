@@ -18,6 +18,8 @@
 // Cash for places (tapered like every other job here); records go to the town: the host writes the fact (net/race.ts)
 // and everybody, a late joiner too, sees who holds each route's race and lap record at its marker.
 // Traffic, police and collisions run as normal throughout. Kid-friendly mode changes nothing here.
+// Dec 6: a race a player starts alone has AI rivals (game/rivals.ts) unless they press H at the marker for a plain time
+// trial. The rivals are on the grid, the radar, the live order and the podium; records stay the players' own times.
 
 import * as THREE from 'three';
 import type { Game } from '../core/game';
@@ -29,6 +31,7 @@ import { save } from './save';
 import { taper, type RaceDef } from './activities';
 import type { Markers, Pt } from './script';
 import { BUILT_LOCAL, BUILT_ROUTE0 } from '../net/protocol';
+import { Rivals } from './rivals';
 
 /** Seconds others have to drive to the marker after a call. */
 export const JOIN_S = 30;
@@ -97,11 +100,17 @@ export class Racing {
 
   private readonly ui: RaceUi;
   private readonly gfx: RaceGfx;
+  /** AI rivals in a race started alone (game/rivals.ts). */
+  readonly rivals: Rivals;
+  /** Rivals in the next race started alone (H at the marker turns them off and on); how many. */
+  withRivals = true;
+  rivalCount = 4;
 
   constructor(private readonly game: Game, private readonly markers: Markers, private readonly races: () => RaceDef[],
     private readonly isFree: () => boolean, private readonly setBusy: (id: string | null) => void) {
     this.ui = new RaceUi();
     this.gfx = new RaceGfx(game.scene);
+    this.rivals = new Rivals(game);
   }
 
   // ── Helpers ────────────────────────────────────────────────────────────────
@@ -170,7 +179,9 @@ export class Racing {
     const many = this.link && at.idx < BUILT_LOCAL ? this.link.others().length : 0;
     const what = `${at.laps > 1 ? `${at.laps} laps · ` : ''}par ${fmt(at.par * 1000)}`;
     const recT = rec ? ` · record ${fmt(rec.race)} by ${rec.raceBy}${at.laps > 1 ? `, lap ${fmt(rec.lap)} by ${rec.lapBy}` : ''}` : ' · no record yet';
-    this.prompt = `[G] ${many ? 'Call a race' : 'Race'}: "${at.name}" · ${what}${recT}${mine !== undefined && rec?.raceBy !== 'you' ? ` · your best ${fmt(mine * 1000)}` : ''}`;
+    if (!many && g.input.eat('horn')) this.withRivals = !this.withRivals;
+    const riv = many ? '' : this.withRivals ? ` · ${this.rivalCount} rivals ([H] time trial alone)` : ' · time trial ([H] add rivals)';
+    this.prompt = `[G] ${many ? 'Call a race' : 'Race'}: "${at.name}" · ${what}${recT}${mine !== undefined && rec?.raceBy !== 'you' ? ` · your best ${fmt(mine * 1000)}` : ''}${riv}`;
     if (g.input.eat('interact')) this.call(at);
   }
 
@@ -184,7 +195,17 @@ export class Racing {
     this.setBusy('race');
     this.stats.called++;
     // (A race from the player's own list was never published: nobody else has its route, so it is only ever run alone.)
-    if (!others.length || r.idx >= BUILT_LOCAL) { this.grid([this.me], GRID_MS - 1500); return; }
+    if (!others.length || r.idx >= BUILT_LOCAL) {
+      // Alone: the rivals, if wanted, take the grid places round the player (game/rivals.ts).
+      if (this.withRivals) {
+        const cps: Pt[] = [];
+        for (let k = 0; k < this.total; k++) cps.push(this.cpAt(k));
+        this.rivals.start(this.rivalCount, (Date.now() & 0xffffff) ^ (r.idx * 7919), r.start, cps, (k) => this.slot(k));
+      } else this.rivals.clear();
+      this.grid([this.me], GRID_MS - 1500);
+      return;
+    }
+    this.rivals.clear();
     this.phase = 'calling';
     this.until = performance.now() + JOIN_S * 1000;
     this.sendCall();
@@ -224,7 +245,7 @@ export class Racing {
     this.rt = 0; this.awayT = 0; this.leaderMs = 0; this.firstDoneWall = 0; this.beeped = -1;
     this.recBefore = this.route ? this.record(this.route) : null;
     if (v) {
-      const s = this.slot(ids.indexOf(this.me));
+      const s = this.slot(this.mySlot());
       this.hold(v, s, true);
     }
     this.gfx.start(this.line(), true);
@@ -356,7 +377,8 @@ export class Racing {
       if (now > this.until + 10000) { this.end(); g.hud.toast('The race never started.', 4); this.gfx.end(); return; }
     } else if (this.phase === 'grid') {
       const toGo = this.goAt - now, step = Math.ceil(toGo / 1000);
-      if (v) this.hold(v, this.slot([...this.racers.keys()].indexOf(this.me)), false);
+      if (v) this.hold(v, this.slot(this.mySlot()), false);
+      this.rivals.hold((k) => this.slot(k));
       this.gfx.start(this.line(), true);
       this.showCp(0);
       if (step <= 3 && step >= 1 && step !== this.beeped) { this.beeped = step; this.ui.lights(4 - step, String(step)); beep(g, 440, 0.18); }
@@ -369,12 +391,16 @@ export class Racing {
     } else if (this.phase === 'race') {
       this.rt += wall;
       this.tickRace(dt);
+      this.tickRivals(dt);
     } else if (this.phase === 'done') {
       // Waiting for the rest: every racer has said, or the late ones are a long way behind.
-      const all = [...this.racers.values()].every((x) => x.how);
+      // (The clock runs on for the rivals still out on the road: their times are on it.)
+      if (this.rivals.count) this.rt += wall;
+      this.tickRivals(dt);
+      const all = [...this.racers.values()].every((x) => x.how) && this.rivals.allDone();
       if (all || (this.leaderMs && now - this.firstDoneWall > (LATE_S + 20) * 1000)) this.podium();
     } else if (this.phase === 'podium') {
-      if (now > this.podiumUntil || g.input.eat('interact')) { this.ui.podium(null); this.phase = 'idle'; this.route = null; this.racers.clear(); }
+      if (now > this.podiumUntil || g.input.eat('interact')) { this.ui.podium(null); this.phase = 'idle'; this.route = null; this.racers.clear(); this.rivals.clear(); }
     }
     if (this.phase === 'grid' || this.phase === 'race' || this.phase === 'done') {
       if (this.phase !== 'grid' && now > this.goAt + 1500) this.ui.lights(-1, '');
@@ -389,6 +415,17 @@ export class Racing {
     const total = this.total, c = this.cpAt(k), n = k + 1 < total ? this.cpAt(k + 1) : null;
     const prev = k === 0 ? this.route.start : this.cpAt(k - 1);
     this.gfx.cp(c, prev, n, k === total - 1, performance.now());
+  }
+
+  /** The player's grid place: beside the rivals when there are some, else by the order they joined. */
+  private mySlot(): number { return this.rivals.count ? this.rivals.meSlot : Math.max(0, [...this.racers.keys()].indexOf(this.me)); }
+
+  /** The rivals drive (while the race and the wait for the rest last); their checkpoints and finishes go in the order. */
+  private tickRivals(dt: number): void {
+    if (!this.rivals.count || !this.route) return;
+    const p = this.game.player, v = p.vehicle, me = this.racers.get(this.me);
+    this.rivals.update(dt, this.rt, { count: me ? me.count : 0, x: v ? v.x : p.x, z: v ? v.z : p.z, done: !me || me.how !== 0 },
+      this.route.cps.length, this.laps, (x, how, ms, lap) => this.done(x, how, ms, lap));
   }
 
   private tickRace(dt: number): void {
@@ -435,7 +472,7 @@ export class Racing {
   /** Every screen: the order by the times the racers sent; this player is paid for their own place. */
   private podium(): void {
     const g = this.game, r = this.route as RaceDef, before = this.recBefore;
-    const list = [...this.racers.values()].sort((a, b) => (a.how === 1 ? 0 : 1) - (b.how === 1 ? 0 : 1) || (a.how === 1 ? a.total - b.total : a.slot - b.slot));
+    const list = [...this.racers.values(), ...this.rivals.racers].sort((a, b) => (a.how === 1 ? 0 : 1) - (b.how === 1 ? 0 : 1) || (a.how === 1 ? a.total - b.total : a.slot - b.slot));
     let pay = 0;
     const field = list.length;
     this.lastResults = list.map((x, i) => {
@@ -449,9 +486,11 @@ export class Racing {
     });
     const me = list.find((x) => x.id === this.me);
     const notes: string[] = [];
-    const win = list[0]?.how === 1 ? list[0] : null;
+    // (Records are the players' own times: the rivals are left out. Player ids are 0 and up, the rivals' below 0.)
+    const humans = list.filter((x) => x.id >= 0);
+    const win = humans[0]?.how === 1 ? humans[0] : null;
     if (win && (!before || win.total < before.race)) notes.push(`New town race record: ${fmt(win.total)} by ${win.name}`);
-    const bestLap = list.filter((x) => x.how === 1 && x.best > 0).sort((a, b) => a.best - b.best)[0];
+    const bestLap = humans.filter((x) => x.how === 1 && x.best > 0).sort((a, b) => a.best - b.best)[0];
     if (bestLap && r.laps > 1 && (!before || bestLap.best < before.lap)) notes.push(`New town lap record: ${fmt(bestLap.best)} by ${bestLap.name}`);
     if (me && me.how === 1) {
       save.record('race:' + r.name, +(me.total / 1000).toFixed(1), true);
@@ -471,7 +510,7 @@ export class Racing {
 
   private end(): void {
     const was = this.phase;
-    this.phase = 'idle'; this.route = null; this.racers.clear();
+    this.phase = 'idle'; this.route = null; this.racers.clear(); this.rivals.clear();
     this.ui.lights(-1, ''); this.ui.panel(null);
     this.game.hud.objective(null); this.game.hud.timer(null);
     if (was !== 'idle' && was !== 'podium') this.setBusy(null);
@@ -480,8 +519,8 @@ export class Racing {
   /** Live order: finished by time, then by checkpoints passed, then by how near the next one. */
   private board(): BoardRow[] {
     const p = this.game.player, v = p.vehicle;
-    const rows = [...this.racers.values()].map((x) => {
-      const at = x.id === this.me ? { x: v ? v.x : p.x, z: v ? v.z : p.z } : this.link?.posOf(x.id) ?? null;
+    const rows = [...this.racers.values(), ...this.rivals.racers].map((x) => {
+      const at = x.id === this.me ? { x: v ? v.x : p.x, z: v ? v.z : p.z } : x.id < 0 ? this.rivals.posOf(x.id) : this.link?.posOf(x.id) ?? null;
       const c = x.count < this.total ? this.cpAt(x.count) : null;
       return { x, d: at && c ? Math.hypot(at.x - c.x, at.z - c.z) : 9999 };
     });
@@ -510,6 +549,8 @@ export class Racing {
   blips(out: Blip[]): void {
     const p = this.game.player;
     for (const inv of this.invites.values()) { const r = this.byIdx(inv.route); if (r) out.push({ x: r.start.x, z: r.start.z, kind: 'goal', label: 'R' }); }
+    // The rivals: a letter each (their first), bone-coloured, while the race is on.
+    if (this.phase === 'grid' || this.phase === 'race' || this.phase === 'done') for (const x of this.rivals.racers) { if (x.how) continue; const q = this.rivals.posOf(x.id); if (q) out.push({ x: q.x, z: q.z, kind: 'giver', label: x.name[0] }); }
     if (this.phase === 'race') { const me = this.racers.get(this.me); if (me && me.count < this.total) { const c = this.cpAt(me.count); out.push({ x: c.x, z: c.z, kind: 'goal' }); } return; }
     if (this.phase !== 'idle' || !this.isFree()) return;
     const near = this.races().filter((r) => this.routeOk(r)).map((r) => ({ r, d: Math.hypot(r.start.x - p.x, r.start.z - p.z) })).sort((a, b) => a.d - b.d).slice(0, 2);
@@ -523,7 +564,7 @@ export class Racing {
       ...this.stats, phase: this.phase, route: r ? r.name : null, idx: r ? r.idx : -1, laps: this.laps, caller: this.caller,
       rt: Math.round(this.rt), invites: [...this.invites.values()].map((i) => ({ caller: i.caller, route: i.route })),
       racers: [...this.racers.values()].map((x) => ({ id: x.id, name: x.name, count: x.count, total: Math.round(x.total), best: Math.round(x.best), how: x.how })),
-      results: this.lastResults, total: this.total,
+      results: this.lastResults, total: this.total, withRivals: this.withRivals, rivals: this.rivals.info(), rivalStats: this.rivals.stats,
       board: this.phase === 'race' || this.phase === 'done' ? this.board().map((b) => `${b.pos}:${b.name}${b.gap ? ' ' + b.gap : ''}`) : [],
       records: this.races().map((x) => ({ route: x.name, rec: this.record(x) })),
     };
@@ -531,7 +572,7 @@ export class Racing {
   /** For the tests: the points a car should drive through, grid slot first. */
   path(): Pt[] {
     if (!this.route) return [];
-    const s = this.slot(Math.max(0, [...this.racers.keys()].indexOf(this.me))), pts: Pt[] = [{ x: s.x, z: s.z }];
+    const s = this.slot(this.mySlot()), pts: Pt[] = [{ x: s.x, z: s.z }];
     for (let k = 0; k < this.total; k++) pts.push(this.cpAt(k));
     return pts;
   }
