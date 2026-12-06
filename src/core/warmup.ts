@@ -207,11 +207,23 @@ export class ShaderWarmup {
     this.busy = true;
     this.batches++;
     this.asked += objs.length;
-    let p: Promise<unknown>;
-    try { p = r.compileAsync(root, g.camera, g.scene); } catch { p = Promise.resolve(); }
+    // compile() then our own readiness poll, not compileAsync(): three's poll reads `currentProgram.isReady()` and throws
+    // (an uncaught page error, and `busy` stuck for good) when a material is disposed before its program is ready, as the
+    // SpeedScan floors do when the lift leaves a floor (hunt, Dec 6). A material whose program is gone counts as done.
+    let mats: Set<THREE.Material>;
+    try { mats = r.compile(root, g.camera, g.scene) as Set<THREE.Material>; } catch { mats = new Set(); }
     r.setRenderTarget(before);
     root.children = [];
     const done = (): void => { this.busy = false; };
-    p.then(done, done);
+    const poll = (): void => {
+      try {
+        for (const m of mats) {
+          const prog = (r.properties.get(m) as { currentProgram?: { isReady?: () => boolean } }).currentProgram;
+          if (!prog || !prog.isReady || prog.isReady()) mats.delete(m);
+        }
+      } catch { mats.clear(); }
+      if (mats.size === 0) done(); else setTimeout(poll, 10);
+    };
+    poll();
   }
 }
