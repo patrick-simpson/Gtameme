@@ -52,3 +52,10 @@
   background-clip: padding-box, padding-box, border-box; animation: tn-flick 4s steps(1) infinite; }
 .cf-tgr .cf-crt::after, .tn-screen::before { content: ''; position: absolute; right: -0.55em; bottom: -0.6em; width: 0.4em; height: 0.4em; border-radius: 50%; background: #5bff7a; box-shadow: 0 0 0.5em #5bff7a; }
 @keyframes tn-flick { 0%, 100% { filter: none; } 47% { filter: brightness(1.06); } 48% { filter: none; } }
+
+/* A phone held sideways has 390 px: the table's name is the title, the room is no news (Dec 6 hunt). */
+@media (max-height: 480px) {
+  .cf-head .nl-sub { display: none; }
+  .cf-head { padding-bottom: 0.3em; margin-bottom: 0.3em; }
+  .cf-card { padding-top: 0.3em; padding-bottom: 0.3em; }
+}

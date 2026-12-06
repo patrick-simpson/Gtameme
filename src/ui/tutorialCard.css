@@ -29,7 +29,7 @@
 #tut-card kbd { display: inline-block; min-width: 0.9em; text-align: center; font: 800 1.05em/1.1 var(--f-head, 'Arial Narrow', sans-serif); border: 1.5px solid currentColor; border-bottom-width: 3px; border-radius: 3px; padding: 0 0.35em; }
 /* Unit 7: folded, only a small Lou tab remains (never over the pause menu: the menu sits above and the tab hides there). */
 #tut-card .tt-tab { display: none; }
-#tut-card.fold { width: 4.6em; padding: 0; border: 0; background: none; box-shadow: none; }
+#tut-card.fold { top: 8.4em; width: 4.6em; padding: 0; border: 0; background: none; box-shadow: none; }
 #tut-card.fold > :not(.tt-tab) { display: none; }
 #tut-card.fold .tt-tab { display: block; width: 100%; box-sizing: border-box; text-align: center; pointer-events: auto; border: 2px solid var(--ink, #14213d); border-top: 4px solid var(--vermilion, #e4572e); background: var(--bone, #f2e8cf); color: var(--ink, #14213d); font: 800 0.85em/1 var(--f-head, 'Arial Narrow', sans-serif); letter-spacing: 0.1em; text-transform: uppercase; padding: 0.5em 0.9em; min-height: 2.4em; cursor: pointer; box-shadow: 0.15em 0.15em 0 rgba(20, 33, 61, 0.5); }
 #tut-card .tt-fold { opacity: 0.8; }

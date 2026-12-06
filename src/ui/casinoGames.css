@@ -423,3 +423,11 @@
   .kn-n { min-height: 40px; }
   .kn-grid { width: 100%; }
 }
+
+/* Phones held sideways: the blackjack felt is compact so the chips and Deal sit on the screen without scrolling (Dec 6 hunt). */
+@media (max-height: 480px) {
+  .bj-shoe, .bj-hint:empty { display: none; }
+  .bj-felt { gap: 0.1em; padding: 0.3em 0.5em; }
+  .bj-row { min-height: calc(var(--cw) * 1.4 + 1.1em); }
+  .bj-cards { min-height: calc(var(--cw) * 1.4); }
+}
