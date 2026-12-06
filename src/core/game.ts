@@ -44,7 +44,8 @@ import { Leaderboard } from '../game/leaderboard';
 import { CasinoBoard } from '../game/casinoBoard';
 import { Rentals } from '../world/rentals';
 import { Photo } from '../fx/photo';
-import { Spectate } from '../fx/spectate';
+import type { Spectate } from '../fx/spectate';
+import { prefetch } from './lazy';
 import { startPowerTip } from '../ui/powerTip';
 
 const nextFrame = (): Promise<void> => new Promise((r) => requestAnimationFrame(() => r()));
@@ -81,8 +82,9 @@ export class Game {
   cam!: CameraRig;
   /** Photo mode (fx/photo.ts): while open it has the frame instead of the simulation. */
   photo!: Photo;
-  /** Spectating (fx/spectate.ts): watch another player; it sets the lens after the camera rig. */
-  spectate!: Spectate;
+  /** Spectating (fx/spectate.ts): watch another player; it sets the lens after the camera rig. Its own script, fetched in
+   * idle time after the start (core/lazy.ts): null until then. */
+  spectate: Spectate | null = null;
   hud!: Hud;
   touchUI!: TouchUI;
   /** Typed cheat words; features with their own key listeners ask cheats.claims(e) first. */
@@ -243,7 +245,7 @@ export class Game {
     this.systems.push((this.casinoBoard = new CasinoBoard(this))); // casino unit 5: the public who-plays board
     this.systems.push(new Leaderboard(this)); // fun queue item 15: the town leaderboard (billboards, menu, town facts)
     this.photo = new Photo(this);
-    this.spectate = new Spectate(this);
+    prefetch(() => import('../fx/spectate').then((m) => { this.spectate = new m.Spectate(this); }));
     // Shader programs compiled in the background before they are first drawn (core/warmup.ts).
     this.systems.push((this.warmup = new ShaderWarmup(this)));
     // Last: it listens to what everything above did this frame.
