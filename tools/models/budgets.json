@@ -138,12 +138,12 @@
       "maxTriangles": 21908
     },
     "riverfront.glb": {
-      "maxBytes": 8342325,
-      "maxTriangles": 102971
+      "maxBytes": 6852100,
+      "maxTriangles": 84690
     },
     "riverfront_far.glb": {
-      "maxBytes": 572306,
-      "maxTriangles": 7702
+      "maxBytes": 560044,
+      "maxTriangles": 7527
     },
     "sedan.glb": {
       "maxBytes": 1409378,

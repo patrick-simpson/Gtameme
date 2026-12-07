@@ -123,6 +123,12 @@ parallel, small close-up changes allowed). Run on the laptop with the MifBlender
   (scratch/civic-dec7/ab.mjs, which serves the old .webp WITH a content type; scratch/lead/mainst_ab.mjs did not, so its
   Main St comparison judged geometry only). Owed: the hall at ~150 m was never in frame; a level-of-detail pop in motion
   was not judged (stills only).
+- **Riverfront** (top model, Haiku check): drop_hidden() on every riverfront piece with ground sheets plus sheets that close
+  what the game closes (main wing section ends, 1 m behind gable ends, the Water St wing's open end); footbridge gets no
+  sheet. Lighter mill sashes (level 1 frames as strips; level 0 muntins as strips) and level-1 string courses without
+  backs. drop_hidden() gained `polys=()` (default empty: Main St and civic output unchanged). riverfront.glb on the wire
+  640 -> 531 kB, riverfront_o 800 -> 695 kB; triangles level 0/1/2 -20/-16/-2%. Owed: the mill at ~150 m and the
+  level-of-detail switch in motion were not judged. Lead looked at the 3 m window close-ups: no visible difference.
 ### People seen in cars, a Bolt always at the start, quieter city, sliders that mute: pushed Nov 23, about 6:30 PM ET
 
 - Car glass at the near and street levels was already see-through with cabins; what was missing was

@@ -4,6 +4,9 @@
 #   blender --factory-startup --python tools/blender/buildings.py --python-expr "import bpy; bpy.ops.wm.quit_blender()" -- [names...] [--no-bake] [--no-export]
 #   blender --factory-startup --python tools/blender/buildings.py -- --store     (Pardon's, the surplus store: see store_build)
 #   blender --factory-startup --python tools/blender/buildings.py -- --river     (Lackwool Mill, the footbridge, the lot's kit: see river_main)
+#       riverfront.glb / riverfront_far.glb / riverfront_o.webp: every piece leaves out the faces no eye can reach (drop_hidden
+#       with a ground sheet, and sheets across the mill's ends that its neighbours close in the game; the footbridge with
+#       none); the mill's level 1 sashes are flat strips and level 0 muntins flat strips; `--keep-hidden` keeps every face.
 #   (with its window showing, never --background: the owner watches the screen)
 #
 # Writes, in public/models (BLD_OUT overrides the folder for a trial):
@@ -766,7 +769,7 @@ def _hemi(n):
 HIDE_RAYS = _hemi(48)
 
 
-def drop_hidden(ob, eps=0.004, step=0.25, shut=()):
+def drop_hidden(ob, eps=0.004, step=0.25, shut=(), polys=()):
     """Delete the faces no eye can reach (models-audit-dec7.md, saving #3): Main St and civic. A face goes when, from EVERY
     sample point over it (the centre, and a grid at most `step` apart over its triangles with the edge points pulled 1 cm
     in), EVERY one of 48 rays over its front hemisphere hits the design itself: the backs of trims against the wall, the
@@ -776,13 +779,15 @@ def drop_hidden(ob, eps=0.004, step=0.25, shut=()):
     shows through the glass stay too. Faces lying on the ground facing down go as well. `shut`: extra level sheets
     (x0, x1, y, z0, z1 in the game frame) that stop rays but are not drawn: the ground under the building and a lid at
     the roof (the street cannot look up into the building through the slots inside the parapet), so the faces that face
-    INTO the closed building go too. Returns (faces before, after)."""
+    INTO the closed building go too. `polys`: more such sheets as polygons of any slope (lists of game-frame points), for
+    the riverfront: the open ends of a mill range that its neighbours close in the game. Returns (faces before, after)."""
     me = ob.data
     bm = bmesh.new(); bm.from_mesh(me)
     bt = bm.copy()
     for x0, x1, y, z0, z1 in shut:
         vv = [bt.verts.new(B(*p)) for p in ((x0, y, z0), (x1, y, z0), (x1, y, z1), (x0, y, z1))]
         bt.faces.new(vv)
+    for poly in polys: bt.faces.new([bt.verts.new(B(*p)) for p in poly])
     tree = BVHTree.FromBMesh(bt); bt.free()
     gone = []
     for f in bm.faces:
@@ -1684,6 +1689,22 @@ class Piece(Build):
         self.lod, self.S = lod, dict(brick=LW['brick'], stone=LW['stone'], trim=LW['trim'])
         self.m, self.g, self.r, self.holes = Mesh(), Mesh(), random.Random(seed), []
 
+    def sash(self, x0, x1, y0, y1, rise, d, panes, lit, kind='glass'):
+        """Lighter mill sashes (Dec 7): level 1 draws the frame as flat strips (CP.sash, as civic's level 1); level 0 keeps
+        Build.sash's frame boxes but draws the muntins as flat strips (their front faces only, where the boxes had three).
+        The random draws are Build.sash's in the same order, so the same windows light and the same blinds hang."""
+        if kind != 'glass' or self.lod == 2: return Build.sash(self, x0, x1, y0, y1, rise, d, panes, lit, kind)
+        if self.lod == 1: return CP.sash(self, x0, x1, y0, y1, rise, d, panes, lit, kind)
+        m, z = self.m, -d
+        Build.sash(self, x0, x1, y0, y1, rise, d, '1/1', lit, kind)
+        if panes == '1/1': return
+        fz, ym = z + 0.06, (y0 + y1) / 2
+        nx, ny = {'2/2': (2, 1), '6/6': (3, 2), '12/12': (4, 3)}.get(panes, (1, 1))
+        for half in (0, 1):
+            h0, h1 = (y0, ym) if half == 0 else (ym, y1)
+            for i in range(1, nx): xx = x0 + (x1 - x0) * i / nx; m.quad_z(xx - 0.018, xx + 0.018, h0, h1, fz - 0.01, FRAME)
+            for j in range(1, ny): yy = h0 + (h1 - h0) * j / ny; m.quad_z(x0, x1, yy - 0.018, yy + 0.018, fz - 0.01, FRAME)
+
 
 def merge(dst, src, fn):
     for f, c in zip(src.f, src.c):
@@ -1711,9 +1732,9 @@ def mill_face(lod, seed, width, floors, fh, b0, pitch, shape='seg', panes='12/12
             x = step * i
             m.box(x - 0.3, x + 0.3, b0, H, 0, 0.1, shade(brick, 0.94), 1.0, skip='b')
     if lod < 2:
-        for f in range(1, floors):                       # a brick string course at each floor line
+        for f in range(1, floors):                       # a brick string course at each floor line (level 1: no back, no ends)
             y = b0 + f * fh + 0.62
-            m.box(0, width, y, y + 0.16, 0, 0.05, shade(brick, 0.9), 1.0)
+            m.box(0, width, y, y + 0.16, 0, 0.05, shade(brick, 0.9), 1.0, skip='' if lod == 0 else 'klr')
     if cornice:
         for k in range(3):
             m.box(0, width, H + 0.25 + k * 0.17, H + 0.42 + k * 0.17, 0, 0.06 * (k + 1) + 0.06, shade(brick, 0.97), 1.0)
@@ -1977,11 +1998,35 @@ def river_main():
         'lw_boiler': lambda lod: mill_block(lod, 15, 5 * LW['pitch'], 11.0, 1, ends=(True, True), shape='round', panes='6/6', fh=7.0),
         'lw_tower': tower, 'lw_stack': stack, 'fb': fb_build,
     }
-    near, all_obs, far, stats, ground = [], [], [], {}, {}
+    near, all_obs, far, stats, ground, hid = [], [], [], {}, {}, {}
+    Ht = LW['b0'] + 5 * LW['fh'] + 1.1
+
+    def gable_end(x, D, H, rise=1.6, e=0.01):
+        """A sheet across a range's open end at x (game frame), 1 cm inside its walls, roof and ground."""
+        return [(x, e, -e), (x, H, -e), (x, H + rise - e, -D / 2), (x, H, -D + e), (x, e, -D + e)]
+    def end_cap(D, H, rise=1.59, e=0.01, k=1.0):
+        """For a gable end on its own: a closed space 1 m deep behind its wall (in the game, the first section's inside)."""
+        back = [(e, e, -k), (e, H, -k), (D / 2, H + rise, -k), (D - e, H, -k), (D - e, e, -k)]
+        sides = [[(x, e, -e), (x, H, -e), (x, H, -k), (x, e, -k)] for x in (e, D - e)]
+        roof = [[(e, H, -e), (D / 2, H + rise, -e), (D / 2, H + rise, -k), (e, H, -k)],
+                [(D / 2, H + rise, -e), (D - e, H, -e), (D - e, H, -k), (D / 2, H + rise, -k)]]
+        return [back] + sides + roof
+    # What the game closes that a piece alone leaves open (riverfrontAssets.ts mill()): the main wing's sections butt end
+    # to end with a gable end at each end of the row; the wing toward Water St butts its open end on the main wing's front.
+    # The tower, boiler house and stack are closed boxes on the ground; the footbridge stands over the water, so it gets
+    # no sheet at all (only what it hides inside itself goes).
+    sheets = {
+        'lw_sec': [gable_end(0, LW['D'], Ht), gable_end(L, LW['D'], Ht)],
+        'lw_end': end_cap(LW['D'], Ht),
+        'lw_ell': [gable_end(0, 20.0, LW['b0'] + 4 * LW['fh'] + 1.1)],
+    }
     for name, fn in pieces.items():
         for lod in (0, 1, 2):
             mesh = fn(lod)
-            ob = mesh.to_object(f'{name}_{lod}', coll); all_obs.append(ob); stats[ob.name] = len(mesh.f)
+            ob = mesh.to_object(f'{name}_{lod}', coll); all_obs.append(ob)
+            if '--keep-hidden' not in FLAGS:
+                hid[ob.name] = drop_hidden(ob, shut=[] if name == 'fb' else [ground_sheet(mesh)], polys=sheets.get(name, ()))
+            stats[ob.name] = len(ob.data.polygons)
             if lod == 0: near.append(ob)
             else: vertex_ao(ob, ground=name != 'fb')
             if lod == 2: far.append(ob)
@@ -1989,8 +2034,10 @@ def river_main():
         try: bpy.ops.wm.redraw_timer(type='DRAW_WIN_SWAP', iterations=1)
         except Exception: pass
     for name, fn in (('hp_lamp', hp_lamp), ('hp_dump', hp_dump)):
-        mesh = fn(); ob = mesh.to_object(name, coll); vertex_ao(ob); all_obs.append(ob); far.append(ob); stats[name] = len(mesh.f)
-    out = {'faces': stats}
+        mesh = fn(); ob = mesh.to_object(name, coll)
+        if '--keep-hidden' not in FLAGS: hid[name] = drop_hidden(ob, shut=[ground_sheet(mesh)])
+        vertex_ao(ob); all_obs.append(ob); far.append(ob); stats[name] = len(ob.data.polygons)
+    out = {'faces': stats, 'hidden_dropped': {k: v[0] - v[1] for k, v in hid.items()}}
     if '--no-bake' not in FLAGS: out['ao_kB'] = bake_ao(near, 'riverfront_o', ground, gpu=True)
     else:
         for ob in near: vertex_ao(ob, ground=not ob.name.startswith('fb'))
