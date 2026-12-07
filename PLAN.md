@@ -88,7 +88,7 @@ pause card shows it already).
    out of the sight line (in progress with M3).
 5. **A reset button** ("Start over" on the pause card, and hold Backspace) (in
    progress with M3).
-### Models, Dec 7: audit, model check, houses half the download: pushed Dec 7, morning ET
+### Models, Dec 7: audit, model check, houses half the download, Main St lighter: pushed Dec 7, morning ET
 
 Brief `tools/briefs/models-dec7.md` (owner: do all of it, builder + checker, Haiku checks from unit 2, up to two units in
 parallel, small close-up changes allowed). Run on the laptop with the MifBlender add-on (a live Blender for measuring).
@@ -103,6 +103,13 @@ parallel, small close-up changes allowed). Run on the laptop with the MifBlender
   497 kB -> 264 kB, houses_far 38 -> 23 kB; level-0 triangles drawn -14.5%. Hidden-face removal alone ADDS ~11 kB gz
   (meshopt packs whole boxes better) but is kept for the triangles. Lead looked at back and side views (shots/lead/).
 - Owed: views inside 5 m at every design not all looked at; mirrored AO is now an exact mirror (no visible change seen).
+- **Main St** (top model, Haiku check, one repair round): `drop_hidden()` in buildings.py for Main St only (`--keep-hidden`
+  turns it off): 48 rays from a 25 cm grid per face, shopfront glass does not block, plus a ground sheet and a roof lid
+  that are never drawn. Level 0/1/2 triangles 57,311/26,079/5,652 -> 41,951/20,981/4,994; mainst.glb on the wire 741 ->
+  638 kB, all Main St files about -110 kB (audit estimated ~220; the test keeps more on purpose). AO atlas re-baked. Saving
+  #6 (side-wall windows) skipped: one mesh per design serves placements with different exposed sides; ~25 kB at best.
+  The Haiku re-check left one unverified "see-through band" from a camera 3.3 m under the street; the lead shot the same
+  views with the old files routed in (scratch/lead/mainst_ab.mjs): identical, including night at q=low. Pushed Dec 7.
 ### People seen in cars, a Bolt always at the start, quieter city, sliders that mute: pushed Nov 23, about 6:30 PM ET
 
 - Car glass at the near and street levels was already see-through with cabins; what was missing was

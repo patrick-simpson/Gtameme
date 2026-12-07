@@ -94,12 +94,12 @@
       "maxTriangles": 2580
     },
     "mainst.glb": {
-      "maxBytes": 7450926,
-      "maxTriangles": 92060
+      "maxBytes": 5684183,
+      "maxTriangles": 70310
     },
     "mainst_far.glb": {
-      "maxBytes": 422045,
-      "maxTriangles": 5822
+      "maxBytes": 374587,
+      "maxTriangles": 5144
     },
     "moose.glb": {
       "maxBytes": 1244830,

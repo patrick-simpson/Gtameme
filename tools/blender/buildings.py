@@ -13,6 +13,8 @@
 #                     the same outline with the small parts left out) and <name>_2 (far: the box, window holes and
 #                     cornice only); <name>_0g and <name>_1g are the shopfront glass, drawn see-through.
 #   mainst_far.glb    the <name>_2 meshes alone: the whole file the phone preset fetches.
+#                     Every Main St level leaves out the faces no eye can reach (drop_hidden: backs of trims on the wall,
+#                     butted box ends, faces into the closed building); `--keep-hidden` exports them all as before.
 #   mainst_o.webp     ambient occlusion of every <name>_0, baked by Cycles into one atlas (the near meshes' only UV).
 #   mainst_bn.webp    tangent-space normals of a running-bond brick wall, 1.6 m x 1.0075 m per repeat, baked from a
 #                     height field of bricks and recessed mortar; mainst_bc.webp the matching brick-to-brick colour.
@@ -751,6 +753,73 @@ def vertex_ao(ob, rays=12, reach=2.5, big=0.0, ground=True):
             att.data[li].color = (c[0] * k, c[1] * k, c[2] * k, c[3])
 
 
+def _hemi(n):
+    """n directions spread over the +Z hemisphere (Fibonacci), down to 1 degree above the horizon."""
+    ga, out = pi * (3 - sqrt(5)), []
+    for i in range(n):
+        z = 1 - (i + 0.5) / n * 0.98
+        r = sqrt(max(0.0, 1 - z * z))
+        out.append((r * cos(ga * i), r * sin(ga * i), z))
+    return out
+
+
+HIDE_RAYS = _hemi(48)
+
+
+def drop_hidden(ob, eps=0.004, step=0.25, shut=()):
+    """Delete the faces no eye can reach (models-audit-dec7.md, saving #3), Main St only. A face goes when, from EVERY
+    sample point over it (the centre, and a grid at most `step` apart over its triangles with the edge points pulled 1 cm
+    in), EVERY one of 48 rays over its front hemisphere hits the design itself: the backs of trims against the wall, the
+    ends of boxes butted into their neighbours, the insides of closed boxes. The game draws front faces only, so the half
+    behind a face never matters. Rays are not stopped by anything outside the design, so a face that can be seen from the
+    street at any angle stays. The shopfront glass is a separate object (not in the tree), so the lit rooms and all that
+    shows through the glass stay too. Faces lying on the ground facing down go as well. `shut`: extra level sheets
+    (x0, x1, y, z0, z1 in the game frame) that stop rays but are not drawn: the ground under the building and a lid at
+    the roof (the street cannot look up into the building through the slots inside the parapet), so the faces that face
+    INTO the closed building go too. Returns (faces before, after)."""
+    me = ob.data
+    bm = bmesh.new(); bm.from_mesh(me)
+    bt = bm.copy()
+    for x0, x1, y, z0, z1 in shut:
+        vv = [bt.verts.new(B(*p)) for p in ((x0, y, z0), (x1, y, z0), (x1, y, z1), (x0, y, z1))]
+        bt.faces.new(vv)
+    tree = BVHTree.FromBMesh(bt); bt.free()
+    gone = []
+    for f in bm.faces:
+        n = f.normal
+        if n.length < 0.5: continue                       # degenerate: keep
+        vs = [v.co.copy() for v in f.verts]
+        if n.z < -0.99 and max(v.z for v in vs) < 0.002:  # on the sidewalk, facing into it
+            gone.append(f); continue
+        t = n.orthogonal().normalized(); b = n.cross(t)
+        frame = [t * dx + b * dy + n * dz for dx, dy, dz in HIDE_RAYS]
+        c = f.calc_center_median()
+        pts = [c]
+        for i in range(1, len(vs) - 1):
+            a, p, q = vs[0], vs[i], vs[i + 1]
+            L = max((p - a).length, (q - a).length, (q - p).length)
+            k = max(1, min(12, int(L / step + 0.999)))
+            for u in range(k + 1):
+                for w in range(k + 1 - u):
+                    pt = a + (p - a) * (u / k) + (q - a) * (w / k)
+                    d = c - pt; dl = d.length
+                    if dl > 1e-6: pt = pt + d * min(0.5, 0.01 / dl)
+                    pts.append(pt)
+        hidden = True
+        for pt in pts:
+            o = pt + n * eps
+            for d in frame:
+                if tree.ray_cast(o, d)[0] is None: hidden = False; break
+            if not hidden: break
+        if hidden: gone.append(f)
+    before = len(bm.faces)
+    if gone: bmesh.ops.delete(bm, geom=gone, context='FACES')
+    after = len(bm.faces)
+    bm.to_mesh(me); bm.free(); me.update()
+    if 'Col' in me.color_attributes: me.color_attributes.active_color = me.color_attributes['Col']
+    return before, after
+
+
 def bake_ao(obs, name='mainst_o', ground_at=None, gpu=False):
     """Cycles ambient occlusion of every near mesh into one atlas, <name>.webp; the atlas becomes their only UV.
     ground_at: {object name: height of the street under it, or None for no street} (default 0 for all)."""
@@ -858,7 +927,7 @@ def main():
     coll = bpy.context.scene.collection
     os.makedirs(OUT, exist_ok=True); os.makedirs(SHOTS, exist_ok=True)
     names = ONLY or list(DESIGNS)
-    stats, meta, near, all_obs, far = {}, {}, [], [], []
+    stats, meta, near, all_obs, far, hid = {}, {}, [], [], [], {}
     for di, name in enumerate(names):
         S = DESIGNS[name]
         for lod in (0, 1, 2):
@@ -866,18 +935,21 @@ def main():
             b.build()
             ob = b.m.to_object(f'{name}_{lod}', coll)
             ob.location = (0, 0, 0)
+            if '--keep-hidden' not in FLAGS:
+                ry = b.meta['top'] - 0.62      # 2 cm under the roof inside the parapet (Build.body_roof: top - 0.6)
+                hid[f'{name}_{lod}'] = drop_hidden(ob, shut=[(0, S['w'], -0.002, -S['D'], 0), (0, S['w'], ry, -S['D'], 0)])
             all_obs.append(ob)
             if lod == 0: near.append(ob)
             else: vertex_ao(ob)
             if lod == 2: far.append(ob)
             if lod < 2 and b.g.f:
                 gob = b.g.to_object(f'{name}_{lod}g', coll); all_obs.append(gob)
-            stats[f'{name}_{lod}'] = len(b.m.f)
+            stats[f'{name}_{lod}'] = len(ob.data.polygons)
             if lod == 0: meta[name] = b.meta
         # Redraw so the owner sees each design appear.
         try: bpy.ops.wm.redraw_timer(type='DRAW_WIN_SWAP', iterations=1)
         except Exception: pass
-    out = {'faces': stats}
+    out = {'faces': stats, 'hidden_dropped': {k: v[0] - v[1] for k, v in hid.items()}}
     if '--no-bake' not in FLAGS:
         out.update(brick_maps())
         out['ao_kB'] = bake_ao(near)
