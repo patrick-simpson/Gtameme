@@ -110,6 +110,12 @@ parallel, small close-up changes allowed). Run on the laptop with the MifBlender
   #6 (side-wall windows) skipped: one mesh per design serves placements with different exposed sides; ~25 kB at best.
   The Haiku re-check left one unverified "see-through band" from a camera 3.3 m under the street; the lead shot the same
   views with the old files routed in (scratch/lead/mainst_ab.mjs): identical, including night at q=low. Pushed Dec 7.
+- **flora2.glb valid** (Sonnet, Haiku check): flora.py stored branch-tip data (scale, roll, AO, template; up to ~6.28) in
+  COLOR_0, which glTF requires in 0..1 (11,847 ACCESSOR_NON_CLAMPED). Now a custom `_TIP` attribute, same floats;
+  floraAssets.ts reads `_tip`, falling back to `color` for a flora2.glb a browser cached from before (lead's addition:
+  model URLs carry no version and Pages caches 10 min). check.mjs: 45 OK with no allowance. flora.py's header no longer
+  says --background. Its run did not quit Blender by itself (the worker closed its own window after the files were
+  written): owed, look at why the quit expression does not run.
 ### People seen in cars, a Bolt always at the start, quieter city, sliders that mute: pushed Nov 23, about 6:30 PM ET
 
 - Car glass at the near and street levels was already see-through with cabins; what was missing was

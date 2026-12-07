@@ -1,6 +1,6 @@
 # Port Calamity's vegetation, built and baked in Blender by script.
 #
-#   blender --background --factory-startup --python tools/blender/flora.py -- [noatlas] [sheets]
+#   blender --factory-startup --python tools/blender/flora.py -- [noatlas] [sheets]
 #
 # Writes, under public/models/:
 #   flora_atlas.webp   2048 x 1536 colour: eight bark tiles across the top quarter, then
@@ -1196,7 +1196,7 @@ class Glb:
         attrs = {
             'POSITION': self.accessor(self.view(P.tobytes(), 34962), 5126, n, 'VEC3', False, [float(x) for x in P.min(0)], [float(x) for x in P.max(0)]),
             'NORMAL': self.accessor(self.view(D.tobytes(), 34962), 5126, n, 'VEC3'),
-            'COLOR_0': self.accessor(self.view(C.tobytes(), 34962), 5126, n, 'VEC4'),
+            '_TIP': self.accessor(self.view(C.tobytes(), 34962), 5126, n, 'VEC4'),  # scale, roll, ao, template: not colours, so not COLOR_0 (must be 0..1 there)
         }
         self.meshes.append({'name': name, 'primitives': [{'attributes': attrs, 'mode': 0}]})
         self.nodes.append({'name': name, 'mesh': len(self.meshes) - 1})

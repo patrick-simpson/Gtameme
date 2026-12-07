@@ -74,12 +74,8 @@
       "maxTriangles": 31129
     },
     "flora2.glb": {
-      "maxBytes": 2321167,
-      "maxTriangles": 85264,
-      "allowErrors": [
-        "ACCESSOR_NON_CLAMPED"
-      ],
-      "note": "11,847 x ACCESSOR_NON_CLAMPED from flora.py's own glTF writer; three loads it. Allowed until flora.py is fixed (models-dec7 last unit)."
+      "maxBytes": 2321031,
+      "maxTriangles": 85264
     },
     "hatch.glb": {
       "maxBytes": 1339145,

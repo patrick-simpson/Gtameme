@@ -336,7 +336,7 @@ export async function loadFlora(): Promise<FloraFile | null> {
     gltf.scene.traverse((o) => {
       const pts = o as THREE.Points, mesh = o as THREE.Mesh;
       if (pts.isPoints) {
-        const g = pts.geometry, p = g.getAttribute('position'), d = g.getAttribute('normal'), c = g.getAttribute('color');
+        const g = pts.geometry, p = g.getAttribute('position'), d = g.getAttribute('normal'), c = g.getAttribute('_tip') ?? g.getAttribute('color'); // '_tip' since Dec 7; 'color' in a flora2.glb a browser cached from before
         if (!p || !d || !c) return;
         const a = new Float32Array(p.count * 10);
         for (let i = 0; i < p.count; i++) a.set([p.getX(i), p.getY(i), p.getZ(i), d.getX(i), d.getY(i), d.getZ(i), c.getX(i), c.getY(i), c.getZ(i), c.getW(i)], i * 10);
