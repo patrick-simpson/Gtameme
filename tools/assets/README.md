@@ -7,7 +7,7 @@
 
 | input in public/models | output in dist/models | what changes |
 | --- | --- | --- |
-| every `*.glb` | same name | meshopt compressed; normals 10 bit, colours 12 bit, texture coordinates 16 bit (when all of the file's UVs are inside 0..1); duplicate accessors merged. Positions stay float32 and no node, material, mesh or empty is touched or renamed. Textures embedded in a glb (none today) become KTX2 by slot: normal map UASTC, colour ETC1S sRGB, roughness/occlusion ETC1S linear, names with logo / sign / decal / label UASTC. |
+| every `*.glb` | same name | meshopt compressed; normals 10 bit, colours 12 bit, texture coordinates 16 bit (when all of the file's UVs are inside 0..1); duplicate accessors merged. Positions are 16-bit normalized integers inside each primitive's own box (KHR_mesh_quantization, the box in the primitive's `extras.pcq`; since Dec 7 2026, cache v5), undone to float32 by `dequantizeGltf()` in src/core/assets.ts right after GLTFLoader parses, so loaders still see floats in metres. Left float: accessors shared with something else, morph-target primitives, and any primitive whose 16-bit step would exceed 4 mm. No node, material, mesh or empty is touched or renamed. The shipped files are therefore NOT for other viewers or the Khronos validator (tools/models/check.mjs checks public/models, not dist/). Textures embedded in a glb (none today) become KTX2 by slot: normal map UASTC, colour ETC1S sRGB, roughness/occlusion ETC1S linear, names with logo / sign / decal / label UASTC. |
 | every `*.webp` `*.png` `*.jpg` not on the `raw` list | the picture stays, plus `<name>.ktx2` | KTX2 with a full mip chain. UASTC for normals (`_n _bn _nrm`), `damage`, masks, logos and signs; ETC1S (quality 255) for colour, occlusion and `_lm` lightmaps. |
 | `public/textures/art/boards.webp`, `posters.webp` | `dist/textures/art/<name>.ktx2` | UASTC sRGB (lettering stays sharp); the `card-*` title pictures are HTML images and stay webp. |
 | `flora_atlas` + `flora_mask`, `flora_far` + `flora_far_mask` | `flora_atlas.ktx2`, `flora_far.ktx2` | the mask's red channel joined in as alpha offline (`alpha` in config.json, what floraAssets.ts did in JS); `flora_mask` itself gets none. |
@@ -54,7 +54,7 @@ The dev server serves the originals (no `__KTX__`, nothing swapped). `ASSETS_OPT
 ## Adding things
 
 - New model: drop the `.glb` in `public/models`. Read its geometry through `.getAttribute(...).getX()` (not `.array as Float32Array`):
-  normals, colours and UVs are normalized integers in the shipped copy. Reading positions as floats is still fine.
+  normals, colours and UVs are normalized integers in the shipped copy. Positions arrive as floats too, but only through core/assets (it patches GLTFLoader.prototype.parse): a loader that parses a .glb without importing core/assets gets squeezed unit boxes in the production build.
 - New picture read as a texture by a material: load it with `loadTexture` (or `loadKtx`), plan it with the `.webp` name as before.
 - New picture read pixel by pixel (`createImageBitmap` + canvas): add a regex to `raw` in `config.json`.
 - New picture sampled by your own shader: see `flip` above.

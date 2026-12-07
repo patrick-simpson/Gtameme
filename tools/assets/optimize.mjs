@@ -1,7 +1,10 @@
 // The asset pipeline (see tools/assets/README.md). Sources stay in public/models; this makes the smaller copies the
 // production build ships:
-//   every .glb      -> meshopt compressed, normals / colours / texture coordinates quantized, duplicate buffers merged
-//                      (positions stay float32 and no node is touched: the game reads geometry ignoring node transforms)
+//   every .glb      -> meshopt compressed, normals / colours / texture coordinates quantized, duplicate buffers merged,
+//                      positions quantized to 16 bit per primitive (quantizePositions below). No node is touched: the
+//                      game reads geometry ignoring node transforms, so instead of the usual node scale/offset each
+//                      primitive carries its own in extras.pcq, and src/core/assets.ts turns the positions back into
+//                      float32 right after GLTFLoader parses (every loader then sees the same geometry as before).
 //                      embedded textures (none today) -> KTX2 (KHR_texture_basisu)
 //   every picture   -> a .ktx2 beside it (mipmaps; UASTC for normals, masks, logos and signs, ETC1S for colour and
 //                      occlusion), unless it is on the `raw` list of tools/assets/config.json (read pixel by pixel)
@@ -19,8 +22,8 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { NodeIO, PropertyType, Logger } from '@gltf-transform/core';
-import { ALL_EXTENSIONS, EXTMeshoptCompression, KHRTextureBasisu } from '@gltf-transform/extensions';
+import { NodeIO, PropertyType, Logger, Primitive, Root } from '@gltf-transform/core';
+import { ALL_EXTENSIONS, EXTMeshoptCompression, KHRMeshQuantization, KHRTextureBasisu } from '@gltf-transform/extensions';
 import { dedup, prune, reorder, quantize, getTextureColorSpace, listTextureSlots } from '@gltf-transform/functions';
 import { MeshoptDecoder, MeshoptEncoder } from 'meshoptimizer';
 import sharp from 'sharp';
@@ -28,7 +31,7 @@ import sharp from 'sharp';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const ROOT = path.resolve(HERE, '..', '..');
 /** Bump to throw the cache away when the settings below change. */
-const VERSION = 'v3';
+const VERSION = 'v5';
 const CONFIG = JSON.parse(fs.readFileSync(path.join(HERE, 'config.json'), 'utf8'));
 const RAW = CONFIG.raw.map((s) => new RegExp(s, 'i'));
 const FLIP = new RegExp(CONFIG.flip, 'i');
@@ -136,6 +139,59 @@ function uvsInRange(doc) {
   return true;
 }
 
+/** Bits for quantized positions (the Dec 7 audit measured 14 as no smaller on the wire than 16). */
+const POSITION_BITS = 16;
+/**
+ * Files whose positions stay float32. Empty: every file is safe because assets.ts restores float positions before any
+ * loader sees them. Put a name regex here (with the reason) to opt a file out.
+ */
+const KEEP_FLOAT_POSITIONS = null;
+/**
+ * A primitive whose 16-bit step would be coarser than this (metres) keeps float positions: parts laid 1-4 mm off a wall
+ * (signs, trims, decals) could round onto the wall and flicker. Dec 7 build: only speedscan's big piece (a 6 mm step over
+ * about 400 m) is over it; riverfront's worst is 2.2 mm.
+ */
+const MAX_POSITION_STEP = 0.004;
+
+/**
+ * POSITION accessors -> normalized unsigned 16 bit (KHR_mesh_quantization), one box per accessor, each axis on its own
+ * scale. The primitive's extras get pcq = [minX, minY, minZ, sizeX, sizeY, sizeZ]; the game rebuilds
+ * min + q / 65535 * size in float32 (src/core/assets.ts, dequantizeScene). Accessors used anywhere but as a POSITION of
+ * a primitive without morph targets are left float. Returns the largest step in metres (the worst-case rounding is half).
+ */
+function quantizePositions(doc, bits) {
+  const top = (1 << bits) - 1;
+  let maxStep = 0, count = 0;
+  const done = new Map();
+  for (const mesh of doc.getRoot().listMeshes()) for (const prim of mesh.listPrimitives()) {
+    const a = prim.getAttribute('POSITION');
+    if (!a) continue;
+    if (!done.has(a)) {
+      const ok = a.getType() === 'VEC3' && a.getComponentType() === 5126 && !a.getNormalized() && !a.getSparse?.() &&
+        a.listParents().every((p) => p instanceof Root || (p instanceof Primitive && p.getAttribute('POSITION') === a && p.listTargets().length === 0 && p.listSemantics().filter((s) => p.getAttribute(s) === a).length === 1));
+      let q = null;
+      if (ok) {
+        const arr = a.getArray(), n = a.getCount(), mn = [Infinity, Infinity, Infinity], mx = [-Infinity, -Infinity, -Infinity];
+        for (let i = 0; i < n; i++) for (let k = 0; k < 3; k++) { const v = arr[i * 3 + k]; if (v < mn[k]) mn[k] = v; if (v > mx[k]) mx[k] = v; }
+        const size = [0, 1, 2].map((k) => mx[k] - mn[k]);
+        if (n && mn.every(Number.isFinite) && mx.every(Number.isFinite) && Math.max(...size) / top <= MAX_POSITION_STEP) {
+          const out = new Uint16Array(n * 3);
+          for (let i = 0; i < n; i++) for (let k = 0; k < 3; k++) out[i * 3 + k] = size[k] > 0 ? Math.round(((arr[i * 3 + k] - mn[k]) / size[k]) * top) : 0;
+          a.setArray(out).setNormalized(true);
+          q = [...mn, ...size];
+          maxStep = Math.max(maxStep, ...size.map((v) => v / top));
+          count++;
+        }
+      }
+      done.set(a, q);
+    }
+    const q = done.get(a);
+    if (q) prim.setExtras({ ...prim.getExtras(), pcq: q });
+  }
+  if (count) doc.createExtension(KHRMeshQuantization).setRequired(true);
+  return { count, maxStep };
+}
+
 async function optimizeGlb(bytes, name, toktx, tmp, pend) {
   const io = await getIO();
   const doc = await io.readBinary(new Uint8Array(bytes));
@@ -149,6 +205,7 @@ async function optimizeGlb(bytes, name, toktx, tmp, pend) {
   const pattern = uvsInRange(doc) ? /^(NORMAL|COLOR_\d|TEXCOORD_\d)$/ : /^(NORMAL|COLOR_\d)$/;
   // Positions are left alone (no 'POSITION' in the pattern): quantizing them moves the scale onto the nodes.
   await doc.transform(quantize({ pattern, quantizeNormal: 10, quantizeColor: 12, quantizeTexcoord: 16 }));
+  if (!(KEEP_FLOAT_POSITIONS && KEEP_FLOAT_POSITIONS.test(name))) Object.assign(info, quantizePositions(doc, POSITION_BITS));
   // Embedded pictures: KTX2 by slot.
   const textures = doc.getRoot().listTextures();
   if (textures.length && toktx) {

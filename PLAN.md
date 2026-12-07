@@ -129,6 +129,14 @@ parallel, small close-up changes allowed). Run on the laptop with the MifBlender
   backs. drop_hidden() gained `polys=()` (default empty: Main St and civic output unchanged). riverfront.glb on the wire
   640 -> 531 kB, riverfront_o 800 -> 695 kB; triangles level 0/1/2 -20/-16/-2%. Owed: the mill at ~150 m and the
   level-of-detail switch in motion were not judged. Lead looked at the 3 m window close-ups: no visible difference.
+- **16-bit positions in the build** (top model, Haiku check, one repair round): optimize.mjs `quantizePositions()` (cache
+  v5) writes normalized uint16 positions per primitive with its box in `extras.pcq` (KHR_mesh_quantization); core/assets.ts
+  wraps GLTFLoader.prototype.parse and `dequantizeGltf()` rebuilds float32 + bounds, so no loader changed. Float kept for
+  shared accessors, morph targets (people, most of flora2) and steps over 4 mm (3 of speedscan's 6 primitives). All models
+  on the wire 13.10 -> 10.77 MB gz (-2.3 MB); big four 2,395 -> 1,878 kB. Worst position error 1.1 mm (riverfront).
+  Collisions identical to 0.01 m (they come from META/plan tables, not meshes). Lead checked the riverfront mill and a
+  mirrored house pair in the production build (the checker could not frame them). Transient risk: a player still on the
+  old bundle who loads a model in the ~90 s before the update reload sees squeezed shapes until it reloads.
 ### People seen in cars, a Bolt always at the start, quieter city, sliders that mute: pushed Nov 23, about 6:30 PM ET
 
 - Car glass at the near and street levels was already see-through with cabins; what was missing was

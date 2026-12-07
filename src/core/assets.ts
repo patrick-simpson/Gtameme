@@ -12,7 +12,57 @@
 // total is known before the first response. What has arrived is counted from the response bodies as they stream.
 // (The live site sends .glb files gzipped; these are the unpacked bytes on both sides of the fraction.)
 
+import * as THREE from 'three';
+import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { ktxUrl } from './ktx';
+
+// Quantized positions. The production build (tools/assets/optimize.mjs, quantizePositions) stores every POSITION as
+// normalized 16-bit integers inside its primitive's own box, recorded in the primitive's extras as
+// pcq = [minX, minY, minZ, sizeX, sizeY, sizeZ] (GLTFLoader copies primitive extras into geometry.userData). Every
+// loader in the game reads geometry while ignoring node transforms (it builds instances, merges, mirrors, measures
+// bounds, makes collisions), so the box is undone here, once, right after parsing: the geometry every loader sees is
+// float32 in the file's own metres exactly as before, give or take the 16-bit rounding (under 1 mm on a 70 m kit).
+// Files without pcq (the dev server's sources, or a build with ASSETS_OPT=0) pass through untouched.
+
+/** Turn every quantized position in a parsed glTF back into float32 metres. */
+export function dequantizeGltf(gltf: GLTF): void {
+  const seen = new Set<THREE.BufferGeometry>();
+  for (const scene of gltf.scenes?.length ? gltf.scenes : [gltf.scene]) {
+    scene?.traverse((o) => {
+      const g = (o as THREE.Mesh).geometry as THREE.BufferGeometry | undefined;
+      if (!g || seen.has(g)) return;
+      seen.add(g);
+      const q = g.userData?.pcq as number[] | undefined;
+      if (!Array.isArray(q) || q.length !== 6) return;
+      const pos = g.getAttribute('position') as THREE.BufferAttribute | THREE.InterleavedBufferAttribute | undefined;
+      delete g.userData.pcq;
+      if (!pos || pos.itemSize !== 3) return;
+      const n = pos.count, out = new Float32Array(n * 3);
+      // getX/Y/Z read a normalized attribute as 0..1.
+      for (let i = 0; i < n; i++) {
+        out[i * 3] = q[0] + pos.getX(i) * q[3];
+        out[i * 3 + 1] = q[1] + pos.getY(i) * q[4];
+        out[i * 3 + 2] = q[2] + pos.getZ(i) * q[5];
+      }
+      g.setAttribute('position', new THREE.BufferAttribute(out, 3));
+      g.computeBoundingBox();
+      g.computeBoundingSphere();
+    });
+  }
+}
+
+// Every GLTFLoader (parse and parseAsync) hands back float positions without being told.
+const gltfProto = GLTFLoader.prototype as GLTFLoader & { __pcq?: boolean };
+if (!gltfProto.__pcq) {
+  gltfProto.__pcq = true;
+  const parse = gltfProto.parse;
+  gltfProto.parse = function (this: GLTFLoader, data, path, onLoad, onError): void {
+    parse.call(this, data, path, (gltf: GLTF) => {
+      try { dequantizeGltf(gltf); } catch (e) { onError?.(e as ErrorEvent); return; }
+      onLoad(gltf);
+    }, onError);
+  };
+}
 
 declare const __MODEL_BYTES__: Record<string, number> | undefined;
 
