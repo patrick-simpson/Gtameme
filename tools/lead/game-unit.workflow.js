@@ -8,8 +8,9 @@ export const meta = {
   ],
 }
 
-// args: { label, brief, task, files, checkFocus, builderModel?, blender? }
+// args: { label, brief, task, files, checkFocus, builderModel?, checkerModel? ('sonnet' by default; owner Dec 7: haiku), blender? }
 const A = args
+const CHECKER = A.checkerModel || 'sonnet'
 const REPO = 'C:/Users/User/Documents/GitHub/GTA-Claude-4.8-Opus'
 
 const WORKER_SCHEMA = {
@@ -86,7 +87,7 @@ if (!worker) {
 log(`Worker: pushable=${worker.pushable}, done=${worker.done.length}, not done=${worker.not_done.length}`)
 
 phase('Check')
-let check = await agent(checkPrompt(worker.what_changed), { label: `check: ${A.label}`, phase: 'Check', schema: CHECK_SCHEMA, model: 'sonnet' })
+let check = await agent(checkPrompt(worker.what_changed), { label: `check: ${A.label}`, phase: 'Check', schema: CHECK_SCHEMA, model: CHECKER })
 if (!check) {
   log('The checker died before reporting.')
   return { worker, dead: 'checker' }
@@ -111,7 +112,7 @@ Finish with npx tsc --noEmit clean and the game booting with "errors": [] at hig
     { label: `repair: ${A.label}`, phase: 'Repair', schema: WORKER_SCHEMA, ...(A.builderModel ? { model: A.builderModel } : {}) })
   if (repair) {
     const again = await agent(checkPrompt(repair.what_changed) + `\n\nAn earlier check found these blockers, which a worker says are now fixed; look at each of them first:\n${first.blockers.join('\n')}`,
-      { label: `re-check: ${A.label}`, phase: 'Repair', schema: CHECK_SCHEMA, model: 'sonnet' })
+      { label: `re-check: ${A.label}`, phase: 'Repair', schema: CHECK_SCHEMA, model: CHECKER })
     if (again) check = again
   }
 }
