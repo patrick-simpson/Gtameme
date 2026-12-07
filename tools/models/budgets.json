@@ -46,12 +46,12 @@
       "maxTriangles": 10725
     },
     "civic.glb": {
-      "maxBytes": 7681848,
-      "maxTriangles": 94067
+      "maxBytes": 6286749,
+      "maxTriangles": 76119
     },
     "civic_far.glb": {
-      "maxBytes": 743434,
-      "maxTriangles": 9721
+      "maxBytes": 689268,
+      "maxTriangles": 8900
     },
     "civic_hero.glb": {
       "maxBytes": 4639277,

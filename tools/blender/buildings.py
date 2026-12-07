@@ -767,7 +767,7 @@ HIDE_RAYS = _hemi(48)
 
 
 def drop_hidden(ob, eps=0.004, step=0.25, shut=()):
-    """Delete the faces no eye can reach (models-audit-dec7.md, saving #3), Main St only. A face goes when, from EVERY
+    """Delete the faces no eye can reach (models-audit-dec7.md, saving #3): Main St and civic. A face goes when, from EVERY
     sample point over it (the centre, and a grid at most `step` apart over its triangles with the edge points pulled 1 cm
     in), EVERY one of 48 rays over its front hemisphere hits the design itself: the backs of trims against the wall, the
     ends of boxes butted into their neighbours, the insides of closed boxes. The game draws front faces only, so the half
@@ -2022,7 +2022,9 @@ def river_main():
 #   civic_far.glb   the _2 levels and the kit: all the phone preset fetches.
 #   civic_o.webp    Cycles occlusion of the _0 levels (their only UV).
 # Frames as the Main St designs: front-left corner at the origin, x along the front, y up, z out of the front (the main
-# front wall is z = 0). Contract as mainst.glb's, plus: alpha 0.35 is stained glass, which src/world/civicAssets.ts lights
+# front wall is z = 0). Every piece and the kit leave out the faces no eye can reach (drop_hidden with a ground sheet, no roof
+# lid; all civic glass, stained included, is opaque in the game so it stops rays); `--keep-hidden` exports them all. Level 1
+# draws sash frames and quoins as flat faces (CP.sash, panel), not boxes. Contract as mainst.glb's, plus: alpha 0.35 is stained glass, which src/world/civicAssets.ts lights
 # in its own colour at night; clock dials are alpha 0.6 (lit softly at night) and get their hands in the game (CLOCKS below).
 
 CLOCKS = {'ph': dict(cx=20.0, cz=-12.0, half=2.6, y=25.3, r=1.45), 'chw': dict(cx=6.5, cz=0.5, half=2.2, y=12.4, r=1.15)}
@@ -2034,6 +2036,24 @@ class CP(Build):
         self.lod, self.S = lod, S
         self.m, self.g, self.r, self.holes = Mesh(), Mesh(), random.Random(seed), []
         self.wall_a = wa
+
+    def sash(self, x0, x1, y0, y1, rise, d, panes, lit, kind='glass'):
+        """Level 1 (the street level, drawn from 42-60 m): the sash frame as flat strips on the same front planes as
+        Build.sash's boxes (as houses.py's level 1 does), not boxes. Same random draws, so the same windows light at night.
+        Every other level and kind goes to Build.sash unchanged."""
+        if self.lod != 1 or kind != 'glass': return Build.sash(self, x0, x1, y0, y1, rise, d, panes, lit, kind)
+        m, z, r = self.m, -d, self.r
+        top = self.arc(x0, x1, y1, rise)
+        m.face([(x0, y0, z), (x1, y0, z)] + [(px, py, z) for px, py in top[::-1]], GLASS_DARK, lit, (0, 0, 1))
+        if r.random() > 0.35:
+            bh = (y1 - y0) * (0.15 + 0.5 * r.random())
+            m.quad_z(x0 + 0.02, x1 - 0.02, y1 - bh, y1, z + 0.02, r.choice([0xd9cfb4, 0xe8e2d0, 0xbfb6a0, 0x8a7a62]), lit)
+        fw, fz = 0.07, z + 0.06
+        m.quad_z(x0, x1, y0, y0 + 0.1, fz, FRAME)
+        m.quad_z(x0, x0 + fw, y0 + 0.1, y1, fz, FRAME); m.quad_z(x1 - fw, x1, y0 + 0.1, y1, fz, FRAME)
+        if rise <= 0.01: m.quad_z(x0 + fw, x1 - fw, y1 - fw, y1, fz, FRAME)
+        ym = (y0 + y1) / 2
+        m.quad_z(x0, x1, ym - 0.04, ym + 0.04, fz + 0.03, FRAME)
 
 
 def lines(p, x0, x1, y0, y1, step, hex_, wa):
@@ -2064,7 +2084,12 @@ def panel(lod, seed, S, L, y0, y1, wins, wall=None):
         y, i = y0 + 0.05, 0
         while y < y1 - 0.5:
             q = 0.95 if i % 2 else 0.6
-            p.m.box(0, q, y, y + 0.5, 0, 0.06, S['stone']); p.m.box(L - q, L, y, y + 0.5, 0, 0.06, S['stone'])
+            if lod == 0:
+                p.m.box(0, q, y, y + 0.5, 0, 0.06, S['stone']); p.m.box(L - q, L, y, y + 0.5, 0, 0.06, S['stone'])
+            else:       # level 1: the face and the corner end of each block (the outline), not the whole box
+                p.m.quad_z(0, q, y, y + 0.5, 0.06, S['stone']); p.m.quad_z(L - q, L, y, y + 0.5, 0.06, S['stone'])
+                p.m.face([(0, y, 0), (0, y, 0.06), (0, y + 0.5, 0.06), (0, y + 0.5, 0)], S['stone'], 0.0, (-1, 0, 0))
+                p.m.face([(L, y, 0.06), (L, y, 0), (L, y + 0.5, 0), (L, y + 0.5, 0.06)], S['stone'], 0.0, (1, 0, 0))
             y += 0.6; i += 1
     return p.m
 
@@ -2589,24 +2614,35 @@ def sq_monument():
     return m
 
 
+def ground_sheet(mesh, margin=3.0):
+    """drop_hidden's ground for a civic piece: the street under its whole plan (steps, porch and towers included) and
+    `margin` beyond, 2 mm down. No roof lid here: civic roofs, domes and belfries are left to the rays alone."""
+    xs = [p[0] for p in mesh.v]; zs = [p[2] for p in mesh.v]
+    return (min(xs) - margin, max(xs) + margin, -0.002, min(zs) - margin, max(zs) + margin)
+
+
 def civic_main():
     for ob in list(bpy.data.objects): bpy.data.objects.remove(ob)
     coll = bpy.context.scene.collection
     os.makedirs(OUT, exist_ok=True); os.makedirs(SHOTS, exist_ok=True)
     pieces = {'ph': ph, 'dlo': dlo, 'chw': chw, 'chb': chb, 'chs': chs}
-    near, all_obs, far, stats = [], [], [], {}
+    near, all_obs, far, stats, hid = [], [], [], {}, {}
     for name, fn in pieces.items():
         for lod in (0, 1, 2):
             mesh = fn(lod)
-            ob = mesh.to_object(f'{name}_{lod}', coll); all_obs.append(ob); stats[ob.name] = len(mesh.f)
+            ob = mesh.to_object(f'{name}_{lod}', coll); all_obs.append(ob)
+            if '--keep-hidden' not in FLAGS: hid[ob.name] = drop_hidden(ob, shut=[ground_sheet(mesh)])
+            stats[ob.name] = len(ob.data.polygons)
             if lod == 0: near.append(ob)
             else: vertex_ao(ob, reach=3.0)
             if lod == 2: far.append(ob)
         try: bpy.ops.wm.redraw_timer(type='DRAW_WIN_SWAP', iterations=1)
         except Exception: pass
     for name, fn in (('sq_lamp', sq_lamp), ('sq_bench', sq_bench), ('sq_memorial', sq_memorial), ('sq_monument', sq_monument)):
-        mesh = fn(); ob = mesh.to_object(name, coll); vertex_ao(ob, reach=1.5); all_obs.append(ob); far.append(ob); stats[name] = len(mesh.f)
-    out = {'faces': stats, 'clocks': CLOCKS}
+        mesh = fn(); ob = mesh.to_object(name, coll)
+        if '--keep-hidden' not in FLAGS: hid[name] = drop_hidden(ob, shut=[ground_sheet(mesh)])
+        vertex_ao(ob, reach=1.5); all_obs.append(ob); far.append(ob); stats[name] = len(ob.data.polygons)
+    out = {'faces': stats, 'clocks': CLOCKS, 'hidden_dropped': {k: v[0] - v[1] for k, v in hid.items()}}
     if '--no-bake' not in FLAGS: out['ao_kB'] = bake_ao(near, 'civic_o', None, gpu=True)
     else:
         for ob in near: vertex_ao(ob, reach=3.0)

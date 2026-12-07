@@ -116,6 +116,13 @@ parallel, small close-up changes allowed). Run on the laptop with the MifBlender
   model URLs carry no version and Pages caches 10 min). check.mjs: 45 OK with no allowance. flora.py's header no longer
   says --background. Its run did not quit Blender by itself (the worker closed its own window after the files were
   written): owed, look at why the quit expression does not run.
+- **Civic** (top model, Haiku check): drop_hidden() on all civic pieces with a ground sheet only (no roof lid: domes,
+  belfries, the hall's parapet-to-hip gap are left to the rays); all civic glass is opaque in the game so it blocks rays.
+  Level 1 leaner: sash frames as flat strips (same random draws, so the same windows light), quoins a face plus the end.
+  civic.glb on the wire 0.85 -> 0.74 MB; triangles level 0/1/2 -16/-27/-9%. civic_o re-baked. A/B through page.route
+  (scratch/civic-dec7/ab.mjs, which serves the old .webp WITH a content type; scratch/lead/mainst_ab.mjs did not, so its
+  Main St comparison judged geometry only). Owed: the hall at ~150 m was never in frame; a level-of-detail pop in motion
+  was not judged (stills only).
 ### People seen in cars, a Bolt always at the start, quieter city, sliders that mute: pushed Nov 23, about 6:30 PM ET
 
 - Car glass at the near and street levels was already see-through with cabins; what was missing was
