@@ -7,8 +7,11 @@
 #   (with its window showing, never --background: the owner watches the screen; `--stay` keeps the window open afterwards)
 #
 # Writes, in public/models (BLD_OUT overrides the folder for a trial):
-#   houses.glb      every design at three levels of detail, and both hands: <name>_<lod> and <name>m_<lod> (the mirror image, since
-#                   an instanced mesh cannot take a negative scale). lod 0 near (window casings and muntins, porch balusters,
+#   houses.glb      every design at three levels of detail, ONE hand only: <name>_<lod>. Since Dec 7 2026 the mirror image
+#                   <name>m_<lod> (needed because an instanced mesh cannot take a negative scale) is built at load by
+#                   mirrorGeometry() in src/world/houseAssets.ts, not exported. Faces that can never be seen are dropped
+#                   before export (drop_hidden), and lod 1 is left out where it would equal lod 0 (cars, shed: the loader
+#                   uses lod 0 there). lod 0 near (window casings and muntins, porch balusters,
 #                   brackets, storm doors, dishes, chimneys with caps), lod 1 street (casings, rails as bars), lod 2 far (the
 #                   box, roof, porch slabs and window quads). Props: car0, car1, car2 (white body: the game tints it), mailbox.
 #   houses_far.glb  the lod 2 meshes and the props: the whole file phones and the low preset fetch.
@@ -21,6 +24,7 @@
 #   1.0          clapboard / siding: the game lays clap_bc / clap_bn over it in meters from position and normal
 #   0.0          anything else that is not glass (trim, roofing, concrete, metal)
 #   0.20 - 0.35  window glass by day, dark; 0.55 - 0.65 a lit window: the game turns these into lamps at night.
+# After an export, check the files: node tools/models/check.mjs <the .glb files written> (glTF rules + size/triangle budgets in tools/models/budgets.json; must print OK).
 
 import bpy, bmesh, sys, os, json, random
 from math import sin, cos, pi, atan2, sqrt, radians
@@ -129,6 +133,56 @@ def vertex_ao(ob, rays=10, reach=2.5):
         for li in p.loop_indices:
             c = att.data[li].color
             att.data[li].color = (c[0] * k, c[1] * k, c[2] * k, c[3])
+
+
+def _hemi(n_az=8, elev=(8, 30, 55)):
+    d = [(0.0, 0.0, 1.0)]
+    for k, e in enumerate(elev):
+        for i in range(n_az):
+            a = 2 * pi * (i + 0.5 * k) / n_az
+            d.append((cos(radians(e)) * cos(a), cos(radians(e)) * sin(a), sin(radians(e))))
+    return d
+
+
+HEMI = _hemi()
+HIDDEN = {}
+
+
+def drop_hidden(m, name=''):
+    """The design without the faces nobody outside it can ever see (the backs of trim against a wall, the tops of bodies under
+    their roofs, the ends of boxes butted into others). A face goes only when every ray of a 25-direction hemisphere, from its
+    centre and from points 3 % in from each corner and edge, passes through a face of the design that turns its front to the
+    eye at the far end of that ray (faces turned away are culled in the game and hide nothing). Anything less certain stays."""
+    tree = BVHTree.FromPolygons([Vector(p) for p in m.v], m.f, epsilon=0.0)
+    keep = []
+    for fi, f in enumerate(m.f):
+        P = [Vector(m.v[i]) for i in f]
+        n = (P[1] - P[0]).cross(P[2] - P[0])
+        if n.length < 1e-12 and len(P) > 3: n = (P[2] - P[0]).cross(P[3] - P[0])
+        if n.length < 1e-12: keep.append(fi); continue
+        n.normalize()
+        t = n.orthogonal().normalized(); b = n.cross(t)
+        c = sum(P, Vector()) / len(P)
+        S = [c] + [c + 0.97 * (p - c) for p in P] + [c + 0.97 * ((P[i] + P[(i + 1) % len(P)]) / 2 - c) for i in range(len(P))]
+        seen = False
+        for s in S:
+            o = s + n * 1e-3
+            for dx, dy, dz in HEMI:
+                d = t * dx + b * dy + n * dz
+                q, hid = o, False
+                for _ in range(12):   # through faces turned away from the eye (culled) to the first one turned toward it
+                    loc, nn, idx, dist = tree.ray_cast(q, d, 1e4)
+                    if loc is None: break
+                    if nn.dot(d) > 0: hid = True; break
+                    q = loc + d * 1e-4
+                if not hid: seen = True; break
+            if seen: break
+        if seen: keep.append(fi)
+    o = Mesh(); o.rnd = m.rnd
+    for fi in keep:
+        i = len(o.v); o.v.extend(m.v[j] for j in m.f[fi]); o.f.append(list(range(i, i + len(m.f[fi])))); o.c.append(m.c[fi])
+    HIDDEN[name] = len(m.f) - len(keep)
+    return o
 
 
 # ── Wall space: u along the wall, y up, o out of it ──────────────────────────
@@ -882,25 +936,33 @@ def main():
     all_obs, far, stats, meta = [], [], {}, {}
     x = 0.0
     for di, (name, fn, style, pal, hands) in enumerate(DESIGNS):
+        prev = None
         for lod in (0, 1, 2):
             m, mt = fn(lod, 400 + di, style, pal)
-            for hand in ((False, True) if hands else (False,)):
-                mm = m.mirrored(mt['w']) if hand else m
-                nm = f'{name}m_{lod}' if hand else f'{name}_{lod}'
-                ob = mm.to_object(nm, coll)
-                ob.location = (x + (mt['w'] + 3 if hand else 0), -lod * 28, 0)
-                vertex_ao(ob, reach=2.5 if lod < 2 else 3.0, rays=10 if lod == 0 else 8)
-                all_obs.append(ob)
-                if lod == 2: far.append(ob)
-                stats[nm] = len(mm.f)
+            # One hand only: houseAssets.ts makes the mirror image (<name>m_<lod>) at load. A level 1 identical to level 0
+            # (the shed) is left out too; the loader draws level 0 there.
+            if lod == 1 and prev is not None and m.v == prev.v and m.f == prev.f and m.c == prev.c: continue
+            prev = m
+            nm = f'{name}_{lod}'
+            m = drop_hidden(m, nm)
+            ob = m.to_object(nm, coll)
+            ob.location = (x, -lod * 28, 0)
+            vertex_ao(ob, reach=2.5 if lod < 2 else 3.0, rays=10 if lod == 0 else 8)
+            all_obs.append(ob)
+            if lod == 2: far.append(ob)
+            stats[nm] = len(m.f)
             if lod == 0: meta[name] = mt
-        x += (mt['w'] * 2 + 6) if hands else (mt['w'] + 3)
+        x += mt['w'] + 3
         try: bpy.ops.wm.redraw_timer(type='DRAW_WIN_SWAP', iterations=1)
         except Exception: pass
     for name, fn, style in PROPS:
+        prev = None
         for lod in ((0, 1, 2) if name.startswith('car') else (0,)):
             m, mt = fn(lod, 900, style, 'white')
+            if lod == 1 and prev is not None and m.v == prev.v and m.f == prev.f and m.c == prev.c: continue
+            prev = m
             nm = f'{name}_{lod}' if name.startswith('car') else name
+            m = drop_hidden(m, nm)
             ob = m.to_object(nm, coll); ob.location = (x, 40, 0)
             vertex_ao(ob, reach=1.5, rays=6)
             all_obs.append(ob)
@@ -908,7 +970,7 @@ def main():
             stats[nm] = len(m.f)
         meta[name] = mt
         x += 5
-    out = {'faces': stats, 'meta': meta, 'tile': TILE}
+    out = {'faces': stats, 'hidden_dropped': HIDDEN, 'meta': meta, 'tile': TILE}
     out.update(clapboard_maps())
     out['houses_kB'] = export(all_obs, os.path.join(OUT, 'houses.glb'))
     out['far_kB'] = export(far, os.path.join(OUT, 'houses_far.glb'))

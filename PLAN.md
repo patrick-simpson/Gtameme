@@ -88,6 +88,21 @@ pause card shows it already).
    out of the sight line (in progress with M3).
 5. **A reset button** ("Start over" on the pause card, and hold Backspace) (in
    progress with M3).
+### Models, Dec 7: audit, model check, houses half the download: pushed Dec 7, morning ET
+
+Brief `tools/briefs/models-dec7.md` (owner: do all of it, builder + checker, Haiku checks from unit 2, up to two units in
+parallel, small close-up changes allowed). Run on the laptop with the MifBlender add-on (a live Blender for measuring).
+- **Unit 1, audit** (`tools/briefs/models-audit-dec7.md`, `tools/models/measure.mjs`): 45 .glb are 76.3 MB in the repo but
+  about 13.0 MB on the wire (optimize.mjs + gzip; live riverfront.glb 851,943 B). Ranked savings there. SpeedScan floors and
+  the plaza trees were already fixed (Dec 5). Checked by Sonnet.
+- **Unit 2, `node tools/models/check.mjs`**: glTF validator + per-file budgets (`tools/models/budgets.json`). Lead fixed a
+  bug the Haiku check missed: maxIssues 50 let infos hide errors; flora2.glb has 11,847 ACCESSOR_NON_CLAMPED errors, allowed
+  in budgets.json (`allowErrors`) until flora.py is fixed.
+- **Houses** (top model, Haiku check): one hand exported, the mirror built at load (`mirrorGeometry()` in houseAssets.ts),
+  hidden faces dropped (`drop_hidden()`, conservative), lod 1 left out where equal to lod 0. houses.glb shipped gz
+  497 kB -> 264 kB, houses_far 38 -> 23 kB; level-0 triangles drawn -14.5%. Hidden-face removal alone ADDS ~11 kB gz
+  (meshopt packs whole boxes better) but is kept for the triangles. Lead looked at back and side views (shots/lead/).
+- Owed: views inside 5 m at every design not all looked at; mirrored AO is now an exact mirror (no visible change seen).
 ### People seen in cars, a Bolt always at the start, quieter city, sliders that mute: pushed Nov 23, about 6:30 PM ET
 
 - Car glass at the near and street levels was already see-through with cabins; what was missing was

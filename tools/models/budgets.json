@@ -86,12 +86,12 @@
       "maxTriangles": 29296
     },
     "houses.glb": {
-      "maxBytes": 6401430,
-      "maxTriangles": 91846
+      "maxBytes": 2837568,
+      "maxTriangles": 40638
     },
     "houses_far.glb": {
-      "maxBytes": 390923,
-      "maxTriangles": 5313
+      "maxBytes": 193047,
+      "maxTriangles": 2580
     },
     "mainst.glb": {
       "maxBytes": 7450926,

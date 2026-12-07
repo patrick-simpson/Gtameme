@@ -3,7 +3,7 @@
 // cars and mailboxes. mainlandBuildings.ts decides which goes on which lot, at which angle and how far back (hood()).
 //
 // How it is drawn: every design is an InstancedMesh per level of detail (and per hand: the mirror image is its own mesh, since
-// an instance cannot take a negative scale). Which instance is in which level is worked out again only when the camera has moved
+// an instance cannot take a negative scale; the files hold one hand only and mirrorGeometry() makes the other at load). Which instance is in which level is worked out again only when the camera has moved
 // 10 m or turned 15 degrees, never per frame: level 0 inside 55 m, level 1 inside 170 m, level 2 out to the draw distance, and
 // nothing behind the camera past 25 m. High and medium load houses.glb; the low preset and phones (`lean`) load houses_far.glb
 // and draw level 2 alone. Clapboard comes from clap_bc / clap_bn laid over the faces whose vertex alpha is 1; windows (alpha
@@ -66,6 +66,32 @@ function houseUV(g: THREE.BufferGeometry): void {
     uv[i * 2] = u; uv[i * 2 + 1] = v;
   }
   g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+}
+
+/**
+ * The mirror image of a design `w` wide (x -> w - x), made at load since the files carry one hand: positions and normals
+ * mirrored in x and every triangle wound the other way, colours (and so the lit windows) shared with the original.
+ */
+function mirrorGeometry(src: THREE.BufferGeometry, w: number): THREE.BufferGeometry {
+  const g = new THREE.BufferGeometry();
+  const p = src.getAttribute('position'), n = src.getAttribute('normal'), c = src.getAttribute('color');
+  const pa = new Float32Array(p.count * 3), na = new Float32Array(p.count * 3);
+  for (let i = 0; i < p.count; i++) {
+    pa[i * 3] = w - p.getX(i); pa[i * 3 + 1] = p.getY(i); pa[i * 3 + 2] = p.getZ(i);
+    if (n) { na[i * 3] = -n.getX(i); na[i * 3 + 1] = n.getY(i); na[i * 3 + 2] = n.getZ(i); }
+  }
+  g.setAttribute('position', new THREE.BufferAttribute(pa, 3));
+  if (n) g.setAttribute('normal', new THREE.BufferAttribute(na, 3));
+  if (c) g.setAttribute('color', c);
+  const ix = src.getIndex();
+  const cnt = ix ? ix.count : p.count;
+  const out = p.count > 65535 ? new Uint32Array(cnt) : new Uint16Array(cnt);
+  for (let t = 0; t + 2 < cnt; t += 3) {
+    const a = ix ? ix.getX(t) : t, b = ix ? ix.getX(t + 1) : t + 1, d = ix ? ix.getX(t + 2) : t + 2;
+    out[t] = a; out[t + 1] = d; out[t + 2] = b;
+  }
+  g.setIndex(new THREE.BufferAttribute(out, 1));
+  return g;
 }
 
 /** The buildings' material (vertex colour, windows lit at night from the alpha), with the siding maps laid only over alpha-1 faces. */
@@ -235,9 +261,16 @@ export class Houses {
     gltf.scene.traverse((o) => {
       const mesh = o as THREE.Mesh;
       if (!mesh.isMesh) return;
-      houseUV(mesh.geometry);
       geo.set(o.name, mesh.geometry);
     });
+    // The second hand of every two-handed design (houses.py exports one), and level 1 where houses.py left it out because it
+    // is level 0 (cars, the shed).
+    for (const name of HANDED) for (let lv = 0; lv < 3; lv++) {
+      const src = geo.get(`${name}_${lv}`), key = `${name.replace(/^([a-z]+_[a-z])/, '$1m')}_${lv}`;
+      if (src && !geo.has(key)) geo.set(key, mirrorGeometry(src, DESIGN[name].w));
+    }
+    for (const [k, g0] of [...geo]) { const l1 = k.replace(/_0$/, '_1'); if (k.endsWith('_0') && !geo.has(l1)) geo.set(l1, g0); }
+    for (const g0 of new Set(geo.values())) houseUV(g0);
     this.mats = [0, 1, 2].map((l) => houseMaterial(l, bc, bn));
     for (const g of this.groups.values()) {
       const n = g.pos.length / 2;
