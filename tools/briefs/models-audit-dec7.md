@@ -274,3 +274,71 @@ Units 8-9: nothing from these pictures needs Blender work; the wall shading on f
 `npx tsc --noEmit` clean; `node tools/shot.mjs` boots with `"errors": []` at high and at `--query q=low`. No file in src/,
 public/ or tools/blender/ was changed. The MifBlender Blender was left with an empty scene (`read_homefile(use_empty=True)`);
 nothing was saved from it and no other Blender was started.
+
+## Unit 7 and the oddities (Dec 7)
+
+### A. Far versions earn their keep
+
+Measured with `node tools/models/measure.mjs --no-validate --detail <file>` on today's public/models (after units 3-6), switch
+distances read from the loaders. "1/0" is level 1's triangles as a share of level 0's, "2/1" level 2's of level 1's; a level
+that keeps more than ~75% of the one above (saves under ~25%) is flagged.
+
+| file | switch 0->1 / 1->2 (m) | 1/0 per design | 2/1 per design | flagged |
+|---|---|---|---|---|
+| riverfront | mill 42/170, fb 110/380, stack 80/260 (riverfrontAssets.ts NEAR) | 45-64% | 10-50% | none (lw_stack 2/1 50%, 98 tris: tiny) |
+| civic | ph 60/210, dlo 45/150, chw 50/190, chb 60/230, chs 45/160 (civicAssets.ts NEAR) | 46-59% (chb highest) | 31-40% | none |
+| mainst | 48/150 (mainStreetAssets.ts NEAR1/NEAR2) | 39-59% | 20-33% | none; the shopfront glass child of 6 designs is the same at levels 0 and 1 (duplicate meshes, ~14 kB, harmless) |
+| houses | 55/170 per instance (houseAssets.ts NEAR0/NEAR1, regroup every 10 m) | 23-50% | 28-38% | none (garage 50%, 100 tris) |
+| casino | 95/300 (casino.ts) | cs 42% | 28% | none |
+| speedscan | 140/480 (speedscanHQ.ts) | hq 54% | 39% | none |
+| civic_hero | 70/220 (civicHero.ts) | 15-32%, **church_gothic 80%** | 11-20% | **church_gothic level 1 saves only 20%** (1782 -> 1430 tris) |
+| campus_hero | 120/280 (dithersHero.ts) | 33-46% | 22-33% | none |
+
+The _far files are not levels in the game: each is the WHOLE file the low preset and phones fetch instead of the big one
+(levels 2, or 1 and 2, alone). Against the file they replace (gz, from measure.mjs): riverfront 0.08 vs 1.18 MB, civic 0.10 vs
+1.09, mainst 0.04 vs 1.00, houses 0.02 vs 0.39, casino 0.05 vs 0.45, speedscan 0.02 vs 0.17, civic_hero 0.19 vs 0.67,
+campus_hero 0.09 vs 0.26, pardons 0.01 vs 0.23. All save 64-98%: every one earns its keep.
+
+The one flag, civic_hero's church_gothic level 1, is a few hundred triangles on one building: waste, but not worth a Blender
+unit on its own (fix it in civic_hero.py's level-1 branch the next time that script is opened). No switch distance was changed.
+
+Walk-in in the PRODUCTION build (`npm run build`, then `node scratch/unit7/sweep.mjs`, pw.mjs boot({dist:true}), q=high,
+13:00, clear): stills every 10 m across each switch, camera at eye height (1.7 m over the ground under it) on the way in, plus
+the same camera AT the switch distance with the level forced near/far (`lod.levels[i].object.visible`), mean absolute pixel
+difference of each pair (0-255 per channel):
+- Main St, walking up the middle of the street toward the building (x 70): 160 -> 20 m, levels change at 150 and 48 m. Forced
+  pairs at the switch: L0/L1 0.16, L1/L2 0.10. Neighbouring stills differ by 30-44 whether or not a level changes (the camera
+  moved 10 m); nothing pops by eye (scratch/unit7/shots/sheet_mainst.png).
+- Postponement Hall, on its front axis: forced L0/L1 at 61 m 1.29 (same picture by eye: the trim gets a little simpler,
+  sheet_ph_pop.png); L1/L2 at 211 m 0.10, but there the axis runs into a brick building, so the 211 m pair proves little.
+- Houses (the td_a pair of scratch/houses-dec7), 190 -> 35 m: the 170 m switch could not be seen (commercial buildings stand
+  between); from 75 m down the triple-deckers change level at 55 m without a visible step (sheet_houses.png).
+Verdict: no pop worth a fix at any switch distance looked at; nothing changed for A.
+
+### B. The lime-green rectangle at the SpeedScan canopy's left end
+
+It was the FLAG: speedscan.py's plaza furniture put on each of the two flagpoles (model x -18 and +18, z 30, 11.6-13.6 m up)
+a stiff 3.1 x 2 x 0.04 m box of pure LIME (0x84cc16), no pattern, so from the plaza it read as a placeholder card or a sign
+that had lost its picture (found by raycasting the lime pixels: speedscan-tower mesh, vertex colour 0.23/0.60/0.01, at model
+(-16, 12.5, 30)). Fixed in tools/blender/speedscan.py (new `flag()`): a 3 x 1.9 m flag in eight folds, sagging a little at
+the fly end, white field over the brand's cyan and navy stripes, navy sleeve at the hoist, both sides drawn, and a gilt ball on
+each pole. Level 0 only (as before). Re-exported with the window showing (--factory-startup, scratch/blender.lock).
+speedscan.glb 1,078,980 -> 1,091,300 bytes, 14,586 -> 14,762 triangles (still under its budget 1,111,350 / 15,024, so the
+budget was left as it is); speedscan_far.glb byte-identical. Pictures: scratch/unit7/shots/ab_flag.png (old file routed in |
+new), flags_close.png.
+
+### C. Blotchy dark shading on the white walls of floors 12 and 34
+
+Not the walls: floors 12-70 are built in code (speedscanFloors.ts), flat vertex colours drawn unlit, no bake and no texture.
+The blotches are the screen-space ambient occlusion of core/post.ts: on a long flat wall seen close at a grazing angle (the lift
+core's back wall along the print rows on 12, the same core on 34), its half-size samples land behind the wall's own depth and
+the depth-aware blur spreads them into grey smudges, darkest along the ceiling join (proved by shooting the same view with
+`post.ao = 0` and with `post.debug = 1`, the occlusion alone: scratch/unit7/shots/sheet_floor12_back.png). Fixed in
+speedscanFloors.ts, not post.ts: while the camera is on a built floor the occlusion strength is 0.35 (FLOOR_AO), back to 1
+when it leaves, written only on a change. The light on these floors is in the colours, so they keep their look; a faint contact
+shade stays under desks and in corners. Before/after of the same views: scratch/unit7/shots/ab_floors.png. The proper general
+fix (fade the occlusion where the view grazes a surface, or a normal-aware sample) belongs to post.ts and would help every
+large flat wall in the game; left for the owner of that file.
+
+Checks: `node tools/models/check.mjs` 45 OK, 0 FAIL; `npx tsc --noEmit` clean; tools/shot.mjs boots with "errors": [] at high
+and at q=low. The MifBlender window was not used; no other Blender window was left open.

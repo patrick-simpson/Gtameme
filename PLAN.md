@@ -137,6 +137,15 @@ parallel, small close-up changes allowed). Run on the laptop with the MifBlender
   Collisions identical to 0.01 m (they come from META/plan tables, not meshes). Lead checked the riverfront mill and a
   mirrored house pair in the production build (the checker could not frame them). Transient risk: a player still on the
   old bundle who loads a model in the ~90 s before the update reload sees squeezed shapes until it reloads.
+- **Unit 7 and the oddities** (top model, Haiku check): far versions measured and walked toward in the production build:
+  every level and _far file earns its keep except civic_hero's church_gothic level 1 (saves 20%; owed, a few hundred
+  triangles); no pop at the switches seen; nothing changed. The lime rectangle was a plaza flag drawn as a flat 3 x 2 m
+  lime slab: now hanging flags (white, cyan and navy) with a gilt ball (speedscan.py). The blotches on floors 12/34 were
+  the screen-space occlusion on long walls at a grazing angle: speedscanFloors.ts sets post.ao (a strength multiplier,
+  default 1, nothing else sets it) to 0.35 on the built floors. Owed: the same smudging probably shows on other long
+  flat walls (a grazing-angle fade belongs in post.ts); q=low's canopy logo looks smeared (speedscan_far, older).
+- **Job done Dec 7**: 10 of 10 units live. Big four on the wire 2.9 MB -> 1.86 MB (live, measured); all models 13.1 ->
+  ~10.8 MB.
 ### People seen in cars, a Bolt always at the start, quieter city, sliders that mute: pushed Nov 23, about 6:30 PM ET
 
 - Car glass at the near and street levels was already see-through with cabins; what was missing was

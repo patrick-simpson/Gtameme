@@ -13,6 +13,8 @@ import { loadOfficeKit, placeKit, dressing } from './officeKit';
 import { prime } from '../core/warmup';
 
 export const FLOOR_H = 3.4;
+/** Screen-space occlusion strength on the built floors (1 elsewhere); see update(). */
+const FLOOR_AO = 0.35;
 export interface FloorDef { id: string; y: number; label: string; name: string; fp: number[] }
 const F33 = [-33, 33, -36, 6], F26 = [-26, 26, -31, 1];
 export const FLOORS: FloorDef[] = [
@@ -159,6 +161,8 @@ export class SpeedScanFloors {
   /** The office kit (officeKit.ts): asked for the first time the camera comes near the tower. */
   private kit: Map<string, THREE.BufferGeometry> | null = null;
   private kitAsked = false;
+  /** The occlusion multiplier this file last gave post (1 = left alone). */
+  private aoSet = 1;
 
   constructor(private game: Game, parent: THREE.Object3D, private ox: number, private oz: number) {
     for (const f of FLOORS) { const g = new THREE.Group(); g.name = 'speedscan-floor-' + f.id; g.visible = false; parent.add(g); this.groups.set(f.id, g); }
@@ -183,6 +187,12 @@ export class SpeedScanFloors {
       const b = this.built.get(f.id);
       if (b) { b.on = inRange; for (const p of b.people) p.visible = inRange; if (inRange && b.anim) b.anim(this.t); }
     });
+    // The screen-space occlusion (core/post.ts) on these floors' long flat walls: seen close at a grazing angle, its
+    // half-size samples land behind the wall's own depth and the blur spreads them into grey blotches (Dec 7 audit,
+    // floors 12 and 34). The light here is in the colours, so it is turned down while the camera is on a built floor,
+    // not off: a faint contact shade stays under desks and in corners. Written only on a change, so tuning elsewhere holds.
+    const post = this.game.post, want = at >= 0 ? FLOOR_AO : 1;
+    if (post && want !== this.aoSet) { post.ao = want; this.aoSet = want; }
     return at;
   }
 

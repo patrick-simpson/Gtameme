@@ -230,10 +230,25 @@ def plaza(m, lod):
     # Bollards across the front of the plaza.
     for x in range(-40, 41, 4):
         if -12 < x < 12: m.cyl(x, 37.8, 0.18, 0.2, 1.1, DARK, 0, n=6)
-    # Flagpoles beside the entrance.
+    # Flagpoles beside the entrance, a gilt ball on top, each flying a flag that hangs in folds from the top of the pole
+    # (Dec 7: it was a flat 3 x 2 m card of pure lime, which read as a placeholder or a sign that lost its picture).
     for x in (-18, 18):
         m.cyl(x, 30, 0.12, 0.2, 14, STEEL, 0, n=6)
-        m.box(x + 0.1, x + 3.2, 11.6, 13.6, 29.98, 30.02, LIME, 0)
+        m.box(x - 0.16, x + 0.16, 14, 14.3, 29.84, 30.16, 0xc9a54a, 0)
+        flag(m, x + 0.12, 13.85, 30)
+
+
+def flag(m, x0, top, z):
+    """A 3 x 1.9 m flag from (x0, top) toward +x in eight folds, sagging a little at the fly end: a white field over the
+    brand's cyan and navy stripes, a navy sleeve at the hoist. Both sides drawn (it is thin cloth)."""
+    L, H, N = 3.0, 1.9, 8
+    bands = [(0.0, 0.14, CYAN), (0.14, 0.21, 0x1e3a8a), (0.21, 1.0, 0xf1f3f4)]
+    pt = lambda u, v: (x0 + L * u, top - 0.12 * u - (1 - v) * (H - 0.13 * u), z + 0.22 * u * math.sin(u * 2.5 * math.pi))
+    for i in range(N):
+        u0, u1 = i / N, (i + 1) / N
+        for v0, v1, col in ([(0.0, 1.0, 0x1e3a8a)] if i == 0 else bands):
+            q = [pt(u0, v0), pt(u1, v0), pt(u1, v1), pt(u0, v1)]
+            m.face(q, col, 0, (0, 0, 1)); m.face(q[::-1], col, 0, (0, 0, -1))
 
 
 def crown(m, lod):
