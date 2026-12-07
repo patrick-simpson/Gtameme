@@ -30,6 +30,7 @@
 #       0.0          anything else that is not glass: stone, wood, iron, canvas, roofing;
 #       0.02 - 0.98  a window or a room behind a shopfront; at night the higher half of these light up.
 #   * Nothing is smoothed: every face has its own corners.
+# After an export, check the files: node tools/models/check.mjs <the .glb files written> (glTF rules + size/triangle budgets in tools/models/budgets.json; must print OK).
 
 import bpy, bmesh, sys, os, json, random
 from math import sin, cos, pi, radians, sqrt, atan2

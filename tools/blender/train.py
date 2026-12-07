@@ -15,6 +15,7 @@
 # an old Maine road-switcher style, boxcar red, a black tank car, pulpwood and lumber on the flats, a red caboose, and
 # a green coach for the now-and-then passenger run. Colours ride in the vertex colours (a handful of materials), with
 # ray-cast occlusion multiplied in, as boats.py does.
+# After an export, check the files: node tools/models/check.mjs <the .glb files written> (glTF rules + size/triangle budgets in tools/models/budgets.json; must print OK).
 
 import bpy, bmesh, os, json
 from math import sin, cos, pi, radians, sqrt

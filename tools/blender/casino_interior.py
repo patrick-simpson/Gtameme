@@ -25,6 +25,7 @@
 # ck_room's vertex colour is the albedo (linear); its ALPHA says what the face is, in tenths (casinoInterior.ts):
 #   0.0 plain paint, plastic   0.1 casino carpet   0.2 wood   0.3 wallpaper   0.4 brass and chrome   0.5 felt
 #   0.6 leather   0.7 acoustic tile   0.8 BBS carpet tile   0.9 gold leaf (the coffers)
+# After an export, check the files: node tools/models/check.mjs <the .glb files written> (glTF rules + size/triangle budgets in tools/models/budgets.json; must print OK).
 
 import numpy as np
 

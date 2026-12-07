@@ -32,3 +32,13 @@ Checking in the real game
 
 Report: what works with numbers, which images show it, what is unfinished or risky, anything the lead
 must wire.
+
+Checking model files (.glb)
+- After any Blender export that writes a .glb in public/models, run `node tools/models/check.mjs <names or paths>` (no names = all 45
+  files, about 2 s; no Blender, no network). It validates each file against glTF 2.0 with the Khronos validator (dev-only, in
+  node_modules through @gltf-transform/cli) and against tools/models/budgets.json (maxBytes, maxTriangles per file), prints one line per
+  file (name, KB, triangles, OK or FAIL with the reason) and exits 1 if anything fails. It must say OK for every file you wrote.
+- A FAIL on size or triangles means the export grew: fix the script, do not raise the budget. Budgets change only when a unit
+  deliberately shrinks a file (then tighten with `node tools/models/check.mjs --seed`, which resets every entry to today's size + 3%)
+  or deliberately adds a model (add its entry). To test the check itself, pass a copied or truncated .glb under scratch/ by path.
+- Tools/blender scripts that write .glb carry a header line saying this. Never edit a .glb by hand to satisfy the check.

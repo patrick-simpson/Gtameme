@@ -35,6 +35,7 @@
 #                       detail thins the tips
 # COLOR_0 alpha on a mesh vertex says what it is: 0 bark (never tinted), 255 a leaf that
 # takes the tree's tint, 128 foliage that keeps its own colour (dead palm fans).
+# After an export, check the files: node tools/models/check.mjs <the .glb files written> (glTF rules + size/triangle budgets in tools/models/budgets.json; must print OK).
 
 import bpy, sys, os, math, random, struct, json
 import numpy as np

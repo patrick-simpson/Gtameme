@@ -26,6 +26,7 @@
 #   0.85  lobby glass: lit warm all night;
 #   1.0   lights: glow in their own colour at night (crown strips, aviation lights, the logo).
 # Nothing is smoothed.
+# After an export, check the files: node tools/models/check.mjs <the .glb files written> (glTF rules + size/triangle budgets in tools/models/budgets.json; must print OK).
 
 import bpy, sys, os, json, math, random
 import xml.etree.ElementTree as ET

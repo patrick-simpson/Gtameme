@@ -11,6 +11,7 @@
 #   snowman   inflatable, 2.7 m, top hat, scarf, carrot
 #   penguin   inflatable, 2.1 m, in a red knit hat
 #   present   0.5 m box, ribbon both ways and a bow
+# After an export, check the files: node tools/models/check.mjs <the .glb files written> (glTF rules + size/triangle budgets in tools/models/budgets.json; must print OK).
 
 import bpy, bmesh, math, os, random, json
 from mathutils import Vector, Matrix

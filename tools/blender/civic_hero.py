@@ -23,6 +23,7 @@
 #   civic_hero_far.glb   the _1 and _2 meshes only: what phones and the low preset fetch.
 # Each model is centred on the middle of its plan (x, z) with y = 0 at the first floor and the footings 3 m below; the front is +z.
 # The printed CIVIC_HERO_STATS carry each model's plan size (w x d, metres) for HERO in civicHero.ts.
+# After an export, check the files: node tools/models/check.mjs <the .glb files written> (glTF rules + size/triangle budgets in tools/models/budgets.json; must print OK).
 
 import bpy, bmesh, sys, os, json, random
 from math import sin, cos, pi, sqrt

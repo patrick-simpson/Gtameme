@@ -51,6 +51,7 @@
 # colour; anything that must stay its own colour (taxi checker, cruiser door
 # panel, light bars, the bus's sign) is baked into the vertex colours of
 # trim / lamp_head / lamp_tail.
+# After an export, check the files: node tools/models/check.mjs <the .glb files written> (glTF rules + size/triangle budgets in tools/models/budgets.json; must print OK).
 
 import bpy, bmesh, sys, os, json
 from math import sin, cos, pi, radians, sqrt, hypot, asin, exp, atan2

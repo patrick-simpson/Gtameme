@@ -17,6 +17,7 @@
 #
 # Blender is used for its ray caster (mathutils.bvhtree); every shape is built here, so
 # nothing depends on an operator that changes between versions.
+# After an export, check the files: node tools/models/check.mjs <the .glb files written> (glTF rules + size/triangle budgets in tools/models/budgets.json; must print OK).
 
 import sys, os, json, struct, math
 import numpy as np

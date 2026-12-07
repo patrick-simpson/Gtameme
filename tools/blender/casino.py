@@ -25,6 +25,7 @@
 #   0.5 lap siding   0.6 asphalt   0.7 road paint   0.8 grass and beds   0.9 the entrance glass (lit warm inside)
 # cs_lit_*: the colour is the light's own; alpha 1.0 a steady light, 0.25 / 0.5 / 0.75 a marquee bulb on chase
 # phase 1 / 2 / 3 (casino.ts runs the chase and turns them up at night). Nothing is smoothed.
+# After an export, check the files: node tools/models/check.mjs <the .glb files written> (glTF rules + size/triangle budgets in tools/models/budgets.json; must print OK).
 
 import bpy, bmesh, sys, os, json, random, time
 from math import sin, cos, pi, radians, sqrt

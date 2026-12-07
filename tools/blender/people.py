@@ -36,6 +36,7 @@
 # The leg joints sit exactly where character.ts's stride solver believes they
 # are (hip 0.90, knee 0.48, ankle 0.085, 0.092 off centre): move them here and
 # the feet slide there.
+# After an export, check the files: node tools/models/check.mjs <the .glb files written> (glTF rules + size/triangle budgets in tools/models/budgets.json; must print OK).
 
 import bpy, bmesh, sys, os, json
 from math import sin, cos, pi, radians, sqrt, copysign, exp, acos, atan2

@@ -16,6 +16,7 @@
 # The light: Cycles DIFFUSE (direct + indirect + colour) baked into the corner colours of welded, subdivided meshes; the
 # ceiling lights are emitters and the sky comes in at the windows. Each object is then scaled so its floor averages a set
 # brightness. Without the GPU (or with --no-bake) a simple fall-off from the lights stands in.
+# After an export, check the files: node tools/models/check.mjs <the .glb files written> (glTF rules + size/triangle budgets in tools/models/budgets.json; must print OK).
 
 import bpy, bmesh, sys, os, json, math, random, time
 

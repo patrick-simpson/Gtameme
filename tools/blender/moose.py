@@ -21,6 +21,7 @@
 #   little baked occlusion (alpha 1). Animations, looping, at 30 fps: walk, trot, charge, graze, look, shake.
 #   Walk covers WALK_STRIDE m per loop, trot TROT_STRIDE, charge CHARGE_STRIDE (printed in STATS; the game scales
 #   playback to its speed).
+# After an export, check the files: node tools/models/check.mjs <the .glb files written> (glTF rules + size/triangle budgets in tools/models/budgets.json; must print OK).
 
 import bpy, bmesh, math, os, sys, json
 from mathutils import Vector, Quaternion, Matrix

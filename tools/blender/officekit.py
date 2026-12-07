@@ -11,6 +11,7 @@
 # and UVs only, the atlas embedded as a JPEG. Frame: the game's (y up, x east, z south); each piece stands on y 0 at its
 # origin and FACES +z (a desk's sitter is on +z, a cabinet's drawers open to +z, wall pieces hang on the plane z 0).
 # src/world/officeKit.ts is the other side of this contract (piece names, sizes for collision).
+# After an export, check the files: node tools/models/check.mjs <the .glb files written> (glTF rules + size/triangle budgets in tools/models/budgets.json; must print OK).
 
 import bpy, bmesh, os, sys, math, random, time
 

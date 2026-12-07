@@ -24,6 +24,7 @@
 #     is the tint; 'paint' carries occlusion only, the game supplies its colour per boat).
 #   * LOD1 lofts fewer sections and drops the small fittings; LOD2 (the far level, and all a phone draws) is the
 #     coarse hull, deck and a block or two.
+# After an export, check the files: node tools/models/check.mjs <the .glb files written> (glTF rules + size/triangle budgets in tools/models/budgets.json; must print OK).
 
 import bpy, bmesh, os, sys, json
 from math import sin, cos, pi, radians, sqrt, tan

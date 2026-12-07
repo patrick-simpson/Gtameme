@@ -16,6 +16,7 @@
 # places each model at that rectangle's centre and turns it (the chapel's front looks along the plan's -x).
 # Vertex colour (linear) is the albedo. Its ALPHA: 1.0 brick (the game lays a tiled brick map over it from position and normal),
 # 0.0 anything else that is not glass, 0.20-0.35 dark glass, 0.55-0.65 a lit window or clock face (the game lamps these at night).
+# After an export, check the files: node tools/models/check.mjs <the .glb files written> (glTF rules + size/triangle budgets in tools/models/budgets.json; must print OK).
 
 import bpy, bmesh, sys, os, json, random
 from math import sin, cos, pi, sqrt

@@ -1,0 +1,189 @@
+{
+  "_about": "Per-file ceilings for tools/models/check.mjs. Seeded from measured values + 3%; tighten after each shrink unit.",
+  "files": {
+    "boats.glb": {
+      "maxBytes": 313199,
+      "maxTriangles": 6874
+    },
+    "boats_far.glb": {
+      "maxBytes": 42214,
+      "maxTriangles": 805
+    },
+    "bolt.glb": {
+      "maxBytes": 1591285,
+      "maxTriangles": 33978
+    },
+    "bus.glb": {
+      "maxBytes": 1810028,
+      "maxTriangles": 39270
+    },
+    "campus_hero.glb": {
+      "maxBytes": 1811729,
+      "maxTriangles": 26073
+    },
+    "campus_hero_far.glb": {
+      "maxBytes": 569764,
+      "maxTriangles": 8199
+    },
+    "cars_far.glb": {
+      "maxBytes": 925377,
+      "maxTriangles": 24230
+    },
+    "casino.glb": {
+      "maxBytes": 2839047,
+      "maxTriangles": 34905
+    },
+    "casino_far.glb": {
+      "maxBytes": 306405,
+      "maxTriangles": 3759
+    },
+    "casino_kit.glb": {
+      "maxBytes": 3954512,
+      "maxTriangles": 54984
+    },
+    "christmas.glb": {
+      "maxBytes": 202787,
+      "maxTriangles": 10725
+    },
+    "civic.glb": {
+      "maxBytes": 7681848,
+      "maxTriangles": 94067
+    },
+    "civic_far.glb": {
+      "maxBytes": 743434,
+      "maxTriangles": 9721
+    },
+    "civic_hero.glb": {
+      "maxBytes": 4639277,
+      "maxTriangles": 66867
+    },
+    "civic_hero_far.glb": {
+      "maxBytes": 1206608,
+      "maxTriangles": 17463
+    },
+    "cmax.glb": {
+      "maxBytes": 1440303,
+      "maxTriangles": 32141
+    },
+    "coupe.glb": {
+      "maxBytes": 1391230,
+      "maxTriangles": 30098
+    },
+    "cruiser.glb": {
+      "maxBytes": 1478339,
+      "maxTriangles": 31129
+    },
+    "flora2.glb": {
+      "maxBytes": 2321167,
+      "maxTriangles": 85264,
+      "allowErrors": [
+        "ACCESSOR_NON_CLAMPED"
+      ],
+      "note": "11,847 x ACCESSOR_NON_CLAMPED from flora.py's own glTF writer; three loads it. Allowed until flora.py is fixed (models-dec7 last unit)."
+    },
+    "hatch.glb": {
+      "maxBytes": 1339145,
+      "maxTriangles": 29296
+    },
+    "houses.glb": {
+      "maxBytes": 6401430,
+      "maxTriangles": 91846
+    },
+    "houses_far.glb": {
+      "maxBytes": 390923,
+      "maxTriangles": 5313
+    },
+    "mainst.glb": {
+      "maxBytes": 7450926,
+      "maxTriangles": 92060
+    },
+    "mainst_far.glb": {
+      "maxBytes": 422045,
+      "maxTriangles": 5822
+    },
+    "moose.glb": {
+      "maxBytes": 1244830,
+      "maxTriangles": 33595
+    },
+    "muscle.glb": {
+      "maxBytes": 1368722,
+      "maxTriangles": 29655
+    },
+    "officekit.glb": {
+      "maxBytes": 527451,
+      "maxTriangles": 3461
+    },
+    "pardons.glb": {
+      "maxBytes": 1536155,
+      "maxTriangles": 18592
+    },
+    "pardons_far.glb": {
+      "maxBytes": 50858,
+      "maxTriangles": 590
+    },
+    "pardons_kit.glb": {
+      "maxBytes": 510184,
+      "maxTriangles": 7107
+    },
+    "person_f.glb": {
+      "maxBytes": 1708284,
+      "maxTriangles": 42434
+    },
+    "person_m.glb": {
+      "maxBytes": 1704300,
+      "maxTriangles": 42286
+    },
+    "pickup.glb": {
+      "maxBytes": 1293804,
+      "maxTriangles": 28602
+    },
+    "props.glb": {
+      "maxBytes": 555096,
+      "maxTriangles": 21908
+    },
+    "riverfront.glb": {
+      "maxBytes": 8342325,
+      "maxTriangles": 102971
+    },
+    "riverfront_far.glb": {
+      "maxBytes": 572306,
+      "maxTriangles": 7702
+    },
+    "sedan.glb": {
+      "maxBytes": 1409378,
+      "maxTriangles": 30197
+    },
+    "speedscan.glb": {
+      "maxBytes": 1111350,
+      "maxTriangles": 15024
+    },
+    "speedscan_far.glb": {
+      "maxBytes": 127766,
+      "maxTriangles": 1638
+    },
+    "speedscan_int.glb": {
+      "maxBytes": 2333437,
+      "maxTriangles": 57670
+    },
+    "sports.glb": {
+      "maxBytes": 1305006,
+      "maxTriangles": 28903
+    },
+    "taxi.glb": {
+      "maxBytes": 1462679,
+      "maxTriangles": 30714
+    },
+    "tow.glb": {
+      "maxBytes": 1460586,
+      "maxTriangles": 32204
+    },
+    "train.glb": {
+      "maxBytes": 1131089,
+      "maxTriangles": 21490
+    },
+    "van.glb": {
+      "maxBytes": 1351167,
+      "maxTriangles": 29583
+    }
+  }
+}
