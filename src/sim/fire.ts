@@ -561,7 +561,7 @@ export class FireDept {
       // A battery that only seems out: it hisses, steams, and goes up again.
       if (b.smoulder > 0) {
         b.fire.scale = 0.12; b.fire.battery = 0.35;
-        if (this.rng.next() < dt * 8) g.fx.emitters.tireSmoke(b.x + (this.rng.next() - 0.5) * 1.6, b.y + 0.3, b.z + (this.rng.next() - 0.5) * 1.6, 0, 0, 1);
+        if (this.rng.next() < dt * 8) g.fx.emitters.steam(b.x + (this.rng.next() - 0.5) * 1.6, b.y + 0.3, b.z + (this.rng.next() - 0.5) * 1.6, 0, 0, 0.8);
         if ((b.smoulder -= dt) <= 0) {
           b.smoulder = 0; b.relit++; b.water = 0; b.need *= RELIGHT_MORE; b.fire.battery = 1; b.age = CALL_AFTER;
           this.stats.relit++;
@@ -845,6 +845,10 @@ export class FireDept {
       return;
     }
     if (!wet) return;
+    // Water on fire: white steam boils off where it lands, lit from below by the flames (fx/particles.ts, unit 6).
+    if ((car ? car.health < BURN_AT : t.target !== null) && Math.random() < dt * 9 * wet) {
+      this.game.fx.emitters.steam(fx + (Math.random() - 0.5) * 2.4, groundAt(fx, fz) + 0.5 + Math.random() * 0.8, fz + (Math.random() - 0.5) * 2.4, 0, 0, 1, 0.3);
+    }
     if (car) {
       const was = car.health;
       car.health = Math.min(100, car.health + 14 * wet * dt / (car.spec.kind === 'bolt' ? BOLT_DOUSE : 1));
@@ -914,13 +918,23 @@ export class FireDept {
         // An arc from the nozzle to the fire, drops running along it.
         const p = c.p, ox = p.x + Math.sin(p.h) * 0.5, oz = p.z + Math.cos(p.h) * 0.5, oy = p.y + 1.25;
         const L = Math.hypot(c.dx, c.dz) || 1, ty = groundAt(p.x + c.dx, p.z + c.dz) + 0.9;
+        // The jet's core: drops stretched along the arc so they run together into one rope of water (unit 6: they were
+        // beads); real spray particles torn off it (fx/particles.ts water()), more and wider toward the far end, and mist.
+        const ax = c.dx - Math.sin(p.h) * 0.5, az = c.dz - Math.cos(p.h) * 0.5, H = 1.2 + L * 0.12, fx = this.game.fx.emitters;
         for (let k = 0; k < DROPS && n < DROPS * 4; k++) {
           const f = ((k / DROPS) + now * 1.6) % 1;
-          const x = ox + (c.dx - Math.sin(p.h) * 0.5) * f, z = oz + (c.dz - Math.cos(p.h) * 0.5) * f;
-          const y = oy + (ty - oy) * f + Math.sin(f * Math.PI) * (1.2 + L * 0.12);
-          const s = 0.6 + f * 1.1;
-          m.makeScale(s, s, s).setPosition(x, y, z);
+          const x = ox + ax * f, z = oz + az * f;
+          const y = oy + (ty - oy) * f + Math.sin(f * Math.PI) * H;
+          const s = 0.45 + f * 0.8, ty2 = (ty - oy) + Math.cos(f * Math.PI) * Math.PI * H, tl = Math.hypot(ax, ty2, az) || 1;
+          this.q.setFromUnitVectors(this.zAxis, this.dir.set(ax / tl, ty2 / tl, az / tl));
+          m.compose(this.pos.set(x, y, z), this.q, this.scl.set(s * 0.55, s * 0.55, 3.2 + f * 2));
           this.drops.setMatrixAt(n++, m);
+        }
+        const sp = 1.6 * Math.hypot(ax, az, ty - oy) + 4;
+        for (let k = 0; k < 3; k++) {
+          const f = Math.random(), x = ox + ax * f, z = oz + az * f, y = oy + (ty - oy) * f + Math.sin(f * Math.PI) * H;
+          const ty2 = (ty - oy) + Math.cos(f * Math.PI) * Math.PI * H, tl = Math.hypot(ax, ty2, az) || 1;
+          fx.water(x, y, z, ax / tl * sp, ty2 / tl * sp, az / tl * sp, f);
         }
       }
     }

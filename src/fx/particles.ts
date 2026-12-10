@@ -25,6 +25,15 @@
 // nearest, biggest fires; and a flat glow on the ground under every fire. Scorch decals (one instanced draw) are left
 // where cars, props and grass burnt and where things blew up.
 //
+// Everything else (Dec 10, unit 6 "make all the other effects photographic"): a second sheet from the same pipeline,
+// public/textures/fx.webp (2048 x 1536; fx_low.webp at half size on q=low; tools/blender/effects.py): one Mantaflow
+// explosion rendered twice, its fireball (16 frames, emission, played once and additively) and its rolling smoke (16, lit,
+// alpha); a wisp of steam (8); a low burst of dust (8). Explosions are flash + a fire light lent for 0.4 s + fireball +
+// smoke + a dust ring driven out along the ground + streaked sparks + debris + scorch; damaged engines steam, then smoke
+// grey-white darkening to thick black; tyre smoke, dust and exhaust roll out low; water on fire, radiators and a battery
+// that only seems out steam; bullet hits flash; sparks are thin, hot, stretched streaks; the engine crew's water is a jet
+// with spray and mist. Without the sheet each falls back to the painted puffs. Still two draw calls.
+//
 // The depth texture read is last frame's: the scene target is multisampled,
 // so while this frame is being drawn the texture still holds the previous
 // resolve. That is one frame stale, harmless for a fade a quarter-meter wide,
@@ -48,10 +57,19 @@ const C_DOT = 4, C_CHIP = 5, C_RING = 6, C_SPARK = 7, C_PAINTED = 8;
 const C_SHEET = 16, SH_COLS = 8, SH_ROWS = 5;
 const FL_0 = C_SHEET, FL_N = 16, SM_0 = C_SHEET + 16, SM_N = 16, JET_0 = C_SHEET + 32, JET_N = 8;
 const SHEET_FILE = 'textures/fire.webp', SHEET_FILE_LOW = 'textures/fire_low.webp';
+/** The Blender effects sheet (tools/blender/effects.py, unit 6): cells from C_FX on, 8 x FX_ROWS: an explosion's fireball (16
+ *  frames, emission) and its rolling smoke (16, alpha), a wisp of steam (8) and a low burst of dust or tyre smoke (8). */
+const C_FX = 56, FX_ROWS = 6;
+const FB_0 = C_FX, FB_N = 16, BS_0 = C_FX + 16, BS_N = 16, ST_0 = C_FX + 32, ST_N = 8, DU_0 = C_FX + 40, DU_N = 8;
+const FX_FILE = 'textures/fx.webp', FX_FILE_LOW = 'textures/fx_low.webp';
+/** A flipbook particle's cell carries two frames: frame + FB_K * next frame + blend. */
+const FB_K = 128;
 /** Point lights kept for the fires nearest the camera (high and medium; none on q=low). */
 const FIRE_LIGHTS = 2;
 /** Scorch decals kept on the ground at once (a ring: the oldest goes). */
 const SCORCHES = 16;
+/** Seconds a blast's flash lights the street. */
+const FLASH_T = 0.42;
 
 const sstep = (a: number, b: number, v: number): number => { const t = clamp01((v - a) / (b - a)); return t * t * (3 - 2 * t); };
 const fbm = (x: number, y: number): number => (noise2(x, y) + 0.5 * noise2(x * 2.03 + 7.1, y * 2.03 + 3.7) + 0.25 * noise2(x * 4.1 + 1.3, y * 4.1 + 9.2)) / 1.75;
@@ -156,11 +174,11 @@ const VS = /* glsl */ `
 attribute vec4 aPos;   // xyz, size (m)
 attribute vec4 aCol;   // rgb (linear albedo, or emitted light in the additive pool), alpha
 attribute vec4 aVel;   // xyz: streak vector in world meters (zero for a round sprite); w: rotation
-attribute vec4 aMisc;  // cell (a flipbook: frame + 64 * next frame + blend), heat, erosion, lies flat (1) or faces the camera (0)
+attribute vec4 aMisc;  // cell (a flipbook: frame + 128 * next frame + blend), heat, erosion, lies flat (1) or faces the camera (0)
 uniform float uMaxSize;
 varying vec2 vUv;
 varying vec4 vSh;      // the two sheet frames' uvs
-varying vec2 vFb;      // from the sheet (1) or the painted atlas (0), blend toward the second frame
+varying vec3 vFb;      // from a sheet (1) or the painted atlas (0), blend toward the second frame, the effects sheet (1) or the fire's
 varying vec2 vOff;
 varying vec4 vCol;
 varying vec4 vP;       // heat, erosion, view distance, soft-fade depth (0 = none)
@@ -195,16 +213,18 @@ void main() {
     }
     soft = size * 0.45;
   }
-  float cB = floor(aMisc.x / 64.0), rest = aMisc.x - cB * 64.0;
+  float cB = floor(aMisc.x / ${FB_K}.0), rest = aMisc.x - cB * ${FB_K}.0;
   float cell = floor(rest + 0.001);
   float fb = step(${C_SHEET}.0 - 0.5, cell);
+  float fx = step(${C_FX}.0 - 0.5, cell);
+  float c0 = mix(${C_SHEET}.0, ${C_FX}.0, fx), nR = mix(${SH_ROWS}.0, ${FX_ROWS}.0, fx);
   vUv = (vec2(mod(cell, ${COLS}.0), floor(cell / ${COLS}.0)) + uv) / vec2(${COLS}.0, ${ROWS}.0);
   // The sheet is stored upright (its top row first): v runs down it.
   vec2 uf = vec2(uv.x, 1.0 - uv.y);
-  float sA = max(cell - ${C_SHEET}.0, 0.0), sB = cB > 0.5 ? cB - ${C_SHEET}.0 : sA;
-  vSh = vec4((vec2(mod(sA, ${SH_COLS}.0), floor(sA / ${SH_COLS}.0)) + uf) / vec2(${SH_COLS}.0, ${SH_ROWS}.0),
-             (vec2(mod(sB, ${SH_COLS}.0), floor(sB / ${SH_COLS}.0)) + uf) / vec2(${SH_COLS}.0, ${SH_ROWS}.0));
-  vFb = vec2(fb, clamp((rest - cell) / 0.98, 0.0, 1.0));
+  float sA = max(cell - c0, 0.0), sB = cB > 0.5 ? cB - c0 : sA;
+  vSh = vec4((vec2(mod(sA, ${SH_COLS}.0), floor(sA / ${SH_COLS}.0)) + uf) / vec2(${SH_COLS}.0, nR),
+             (vec2(mod(sB, ${SH_COLS}.0), floor(sB / ${SH_COLS}.0)) + uf) / vec2(${SH_COLS}.0, nR));
+  vFb = vec3(fb, clamp((rest - cell) / 0.98, 0.0, 1.0), fx);
   vCol = aCol;
   vP = vec4(aMisc.y, aMisc.z, -mv.z, soft);
   gl_Position = projectionMatrix * mv;
@@ -213,6 +233,7 @@ void main() {
 const FS = /* glsl */ `
 uniform sampler2D map;
 uniform sampler2D sheet;
+uniform sampler2D sheet2;
 uniform float uFireK;
 uniform vec3 fogColor;
 uniform float fogDensity;
@@ -228,15 +249,18 @@ uniform float uSoft;
 #endif
 varying vec2 vUv;
 varying vec4 vSh;
-varying vec2 vFb;
+varying vec3 vFb;
 varying vec2 vOff;
 varying vec4 vCol;
 varying vec4 vP;
 varying float vNear;
 void main() {
   vec4 t = texture2D(map, vUv);
-  // Sampled outside any branch (mipmap derivatives), then chosen.
-  vec4 tS = mix(texture2D(sheet, vSh.xy), texture2D(sheet, vSh.zw), vFb.y);
+  // Which sheet is the same for the whole sprite (every pixel of a 2x2 quad is one triangle's), so the mipmap
+  // derivatives inside either branch are sound.
+  vec4 tS;
+  if (vFb.z > 0.5) tS = mix(texture2D(sheet2, vSh.xy), texture2D(sheet2, vSh.zw), vFb.y);
+  else tS = mix(texture2D(sheet, vSh.xy), texture2D(sheet, vSh.zw), vFb.y);
   t = mix(t, tS, vFb.x);
   // Erosion: the thin parts of the puff go first.
   float a = clamp((t.g - vP.y) / max(1.0 - vP.y, 0.05), 0.0, 1.0) * vCol.a * vNear;
@@ -397,9 +421,9 @@ class Pool {
       oV[o] = x * st; oV[o + 1] = y * st; oV[o + 2] = z * st; oV[o + 3] = ro;
       const fn = anim[i];
       if (fn > 0) {
-        // Two frames and the blend between them: frame + 64 * next + blend (the shader takes it apart).
+        // Two frames and the blend between them: frame + FB_K * next + blend (the shader takes it apart).
         const q0 = seq[i], qn = seqN[i], p = cell[i] - q0 + t * fn, k = Math.floor(p);
-        oM[o] = q0 + (k % qn) + 64 * (q0 + ((k + 1) % qn)) + (p - k) * 0.98;
+        oM[o] = q0 + (k % qn) + FB_K * (q0 + ((k + 1) % qn)) + (p - k) * 0.98;
       } else oM[o] = cell[i];
       oM[o + 1] = heat[i] * hk * hk; oM[o + 2] = t * erode[i]; oM[o + 3] = flat[i];
       n++;
@@ -441,6 +465,10 @@ export class Fx {
   private readonly fires: FireSlot[] = [];
   /** The fire sheet has loaded. */
   private flames = false;
+  /** The effects sheet has loaded (explosions, steam, dust and tyre smoke from rendered frames). */
+  private fxs = false;
+  /** A blast's flash: it borrows the last fire light for a moment (none on q=low). */
+  private readonly flash = { x: 0, y: 0, z: 0, t: 0, k: 0 };
   /** The fires' lights (none on q=low), the fire each is given to, and how bright it is now (eased). */
   private readonly lamps: THREE.PointLight[] = [];
   private readonly lampFire: (FireSlot | null)[] = [];
@@ -517,6 +545,13 @@ export class Fx {
       const i = B.add(x, y, z, vx, vy, vz, 1.2, 0.07 + rnd() * 0.05, 0.05, 9 * hot, 3.6 * hot, 0.7 * hot, 1);
       B.grav[i] = 9.8; B.drag[i] = 0.4; B.bounce[i] = DIE; B.floor[i] = floor; B.cell[i] = C_SPARK; B.streak[i] = 0.035; B.rotV[i] = 0;
     },
+    /** Steam (unit 6): water on a fire, a cracked radiator, a battery that only seems out. heat > 0 lights it from below. */
+    steam: (x: number, y: number, z: number, vx: number, vz: number, amount = 1, heat = 0): void => this.steam(x, y, z, vx, vz, amount, heat),
+    /**
+     * Water from a hose (sim/fire.ts, unit 6): one fleck of the jet at (x, y, z) moving at (vx, vy, vz) along it; f 0..1 is
+     * how far along the arc it is (the far end breaks up wider and throws off mist).
+     */
+    water: (x: number, y: number, z: number, vx: number, vy: number, vz: number, f: number): void => this.water(x, y, z, vx, vy, vz, f),
     /** Fire emitters not in use (there are 16; fire() takes over the first when none is free, so ask before a small one). */
     fireFree: (): number => { let n = 0; for (const f of this.fires) if (!f.active) n++; return n; },
     /** A scorch mark r meters across on the ground at (x, z): soot where something burnt (sim/fire.ts) or blew up. */
@@ -542,7 +577,7 @@ export class Fx {
     const atlas = paintAtlas();
     this.uni = {
       ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog),
-      map: { value: atlas }, sheet: { value: BLANK }, tDepth: { value: null }, uRes: { value: new THREE.Vector2(1, 1) }, uNearFar: { value: new THREE.Vector2(0.4, 4000) },
+      map: { value: atlas }, sheet: { value: BLANK }, sheet2: { value: BLANK }, tDepth: { value: null }, uRes: { value: new THREE.Vector2(1, 1) }, uNearFar: { value: new THREE.Vector2(0.4, 4000) },
       uSoft: { value: 0 }, uFireK: { value: 1 }, uSun: { value: new THREE.Color() }, uSky: { value: new THREE.Color() }, uGnd: { value: new THREE.Color() },
       uLightV: { value: new THREE.Vector3(0, 1, 0) },
       // Sprite size over distance. 0.42 is about a third of the screen's height at this field of view; phones get less.
@@ -606,10 +641,14 @@ export class Fx {
     game.on('splash', (e) => this.splash(e.x, e.z, e.big));
   }
 
-  /** The Blender fire sheet, straight to its own texture (stored upright; the shader reads v downward). */
+  /** The Blender sheets (fire, then effects), each straight to its own texture (stored upright; the shader reads v downward). */
   private loadSheet(): void {
+    this.loadOne(this.low ? SHEET_FILE_LOW : SHEET_FILE, 'sheet', () => { this.flames = true; });
+    this.loadOne(this.low ? FX_FILE_LOW : FX_FILE, 'sheet2', () => { this.fxs = true; });
+  }
+
+  private loadOne(file: string, uni: 'sheet' | 'sheet2', done: () => void): void {
     if (typeof createImageBitmap !== 'function') return;
-    const file = this.low ? SHEET_FILE_LOW : SHEET_FILE;
     assets.blob(file).then(async (b) => {
       if (!b || !b.type.startsWith('image/')) return;
       const img = await createImageBitmap(b, { premultiplyAlpha: 'none', colorSpaceConversion: 'none' });
@@ -621,13 +660,15 @@ export class Fx {
       tex.generateMipmaps = true;
       tex.anisotropy = 1;
       tex.needsUpdate = true;
-      this.uni.sheet.value = tex;
-      this.flames = true;
-    }).catch((e) => console.warn(file + ' did not load; fire stays painted puffs', e));
+      this.uni[uni].value = tex;
+      done();
+    }).catch((e) => console.warn(file + ' did not load; its effects stay painted puffs', e));
   }
 
   /** Has the fire sheet loaded (tools/fire tests)? */
   get flipbook(): boolean { return this.flames; }
+  /** Has the effects sheet loaded (tools/fx tests)? */
+  get fxSheet(): boolean { return this.fxs; }
 
   /** Make particle i of pool P play `frames` frames of the sheet's run [q0, q0 + n) over its life, from frame `from`. */
   private play(P: Pool, i: number, q0: number, n: number, from: number, frames: number): void {
@@ -754,20 +795,26 @@ export class Fx {
           v.vx - s * (2 + rnd() * 2) + sym() * 0.4, 0.2 + rnd() * 0.5, v.vz - c * (2 + rnd() * 2) + sym() * 0.4,
           0.7 + rnd() * 0.5, 0.14, 0.75 + rnd() * 0.5, 0.11, 0.11, 0.12, 0.34);
         this.A.drag[i] = 2.6; this.A.grav[i] = -0.6; this.A.wind[i] = 1; this.A.erode[i] = 0.6; this.A.fin[i] = 0.04;
+        if (this.fxs) { this.play(this.A, i, DU_0, DU_N, 1, DU_N - 2); this.A.erode[i] = 0.3; }
       }
     }
 
-    // A hurt engine: steam first, then oil smoke as it gets worse.
+    // A hurt engine: radiator steam first (white, fast, gone in a second), then smoke from under the bonnet, thin and
+    // grey-white at first, darkening to thick black oil smoke as the health runs out.
     if (v.health < 50 && d2 < 10000) {
-      const bad = v.health < 25;
+      const w = clamp01((50 - v.health) / 42);
       st.eng += dt * lod * (6 + (50 - v.health) * 0.3);
       while (st.eng >= 1) {
         st.eng -= 1;
-        const tone = bad ? 0.05 + rnd() * 0.04 : 0.82 + rnd() * 0.1;
-        const i = this.A.add(v.x + s * v.hl * 0.7 + sym() * 0.25, v.y + sp.height * 0.6, v.z + c * v.hl * 0.7 + sym() * 0.25,
-          v.vx * 0.5 + sym() * 0.3, 1 + rnd() * 0.9, v.vz * 0.5 + sym() * 0.3,
-          bad ? 2.2 + rnd() * 1.4 : 1.3 + rnd() * 0.8, 0.3, bad ? 2 + rnd() * 1.2 : 1.2 + rnd() * 0.6, tone, tone, tone * 1.03, bad ? 0.5 : 0.2);
+        const hx = v.x + s * v.hl * 0.7, hz = v.z + c * v.hl * 0.7, hy = v.y + sp.height * 0.6;
+        if (w < 0.3 || rnd() < 0.25 * (1 - w)) { this.steam(hx + sym() * 0.25, hy, hz + sym() * 0.25, v.vx * 0.5, v.vz * 0.5, 1 - w); continue; }
+        const tone = 0.04 + 0.66 * Math.pow(1 - w, 1.6) + rnd() * 0.05, thick = w > 0.6;
+        const i = this.A.add(hx + sym() * 0.25, hy, hz + sym() * 0.25,
+          v.vx * 0.5 + sym() * 0.3, 1 + rnd() * 0.9 + w * 0.6, v.vz * 0.5 + sym() * 0.3,
+          1.4 + w * 1.6 + rnd() * 1.2, 0.3, 1.2 + w * 1.4 + rnd() * 0.8, tone, tone, tone * 1.03, 0.16 + 0.42 * w);
         this.A.drag[i] = 0.9; this.A.grav[i] = -0.5; this.A.wind[i] = 1; this.A.erode[i] = 0.55; this.A.fin[i] = 0.12;
+        if (thick && this.fxs) { this.play(this.A, i, BS_0, BS_N, (rnd() * 4) | 0, 8); this.A.erode[i] = 0.3; this.A.rot[i] = sym() * 0.3; this.A.rotV[i] = sym() * 0.1; }
+        else this.smoke(i);
       }
     }
   }
@@ -780,6 +827,32 @@ export class Fx {
     const i = A.add(x + sym() * 0.15, y + rnd() * 0.1, z + sym() * 0.15, vx * 0.14 + sym() * 0.6, 0.3 + rnd() * 0.55, vz * 0.14 + sym() * 0.6,
       3 + rnd() * 2.2, 0.55 + rnd() * 0.3, 2.8 + rnd() * 1.8, tone, tone, tone * 1.02, (0.13 + 0.1 * rnd()) * clamp01(amount * 1.3) * wet);
     A.drag[i] = 1.5; A.grav[i] = -0.22; A.wind[i] = 1; A.fin[i] = 0.12; A.erode[i] = 0.35; A.fadeK[i] = 1.15;
+    // Rendered (tools/blender/effects.py): a low cloud rolling out along the road and lifting as it spreads.
+    if (this.fxs) { this.play(A, i, DU_0, DU_N, 1, DU_N - 2); A.erode[i] = 0.2; A.a[i] *= 2; A.s1[i] *= 1.15; A.rot[i] = sym() * 0.25; A.rotV[i] = sym() * 0.05; }
+  }
+
+  private water(x: number, y: number, z: number, vx: number, vy: number, vz: number, f: number): void {
+    if (rnd() > this.rate + 0.2 || !this.near(x, z, 120)) return;
+    const A = this.A, w = 0.6 + 2.2 * f * f, t = 0.82 + rnd() * 0.1;
+    let i = A.add(x + sym() * 0.1 * w, y + sym() * 0.1 * w, z + sym() * 0.1 * w, vx + sym() * w, vy + sym() * w, vz + sym() * w,
+      0.25 + rnd() * 0.2, 0.05 + 0.05 * f, 0.08 + 0.1 * f, t, t * 1.03, t * 1.07, 0.55);
+    A.cell[i] = C_DOT; A.grav[i] = 9.8; A.drag[i] = 0.6; A.streak[i] = 0.035; A.fadeK[i] = 3; A.rotV[i] = 0;
+    if (f > 0.45 && rnd() < 0.35) {
+      // Mist off the far half of the jet, drifting on the wind.
+      i = A.add(x, y, z, vx * 0.25 + sym(), vy * 0.2, vz * 0.25 + sym(), 0.9 + rnd() * 0.8, 0.4, 1.6 + rnd() * 1.2, 0.86, 0.9, 0.95, 0.12 + 0.1 * f);
+      A.drag[i] = 1.5; A.wind[i] = 1; A.erode[i] = 0.4; A.fin[i] = 0.06; A.grav[i] = 0.3;
+      if (this.fxs) { this.play(A, i, ST_0, ST_N, 2, ST_N - 3); A.erode[i] = 0.3; }
+    }
+  }
+
+  /** One wisp of steam: white, fast-rising, gone in a second or two. heat > 0 lights its underside (water on a fire). */
+  private steam(x: number, y: number, z: number, vx: number, vz: number, amount: number, heat = 0): void {
+    const A = this.A, t = 0.86 + rnd() * 0.1;
+    const i = A.add(x + sym() * 0.2, y, z + sym() * 0.2, vx + sym() * 0.4, 1.8 + rnd() * 1.6, vz + sym() * 0.4,
+      1 + rnd() * 0.9, 0.3, 1.5 + rnd() * 1.1, t, t * 1.01, t * 1.04, (0.2 + 0.14 * rnd()) * clamp01(amount));
+    A.drag[i] = 1.1; A.grav[i] = -1.8; A.wind[i] = 1.3; A.fin[i] = 0.06; A.erode[i] = 0.5; A.fadeK[i] = 1.3;
+    if (heat > 0) { A.heat[i] = heat; A.heatT[i] = 0.35; }
+    if (this.fxs) { this.play(A, i, ST_0, ST_N, 0, ST_N - 1); A.erode[i] = 0.3; A.a[i] *= 1.5; A.rot[i] = sym() * 0.2; A.rotV[i] = sym() * 0.2; }
   }
 
   private dust(x: number, y: number, z: number, vx: number, vz: number, amount: number, sand: boolean): void {
@@ -787,6 +860,7 @@ export class Fx {
     const i = A.add(x + sym() * 0.2, y, z + sym() * 0.2, vx + sym() * 0.7, 0.4 + rnd() * 0.7, vz + sym() * 0.7,
       1.5 + rnd() * 1.1, 0.4 + rnd() * 0.2, 1.7 + rnd() * 1.1, (sand ? 0.6 : 0.42) * k, (sand ? 0.5 : 0.4) * k, (sand ? 0.34 : 0.37) * k, (sand ? 0.3 : 0.16) * amount);
     A.drag[i] = 1.8; A.grav[i] = 0.15; A.wind[i] = 1; A.fin[i] = 0.06; A.erode[i] = 0.6;
+    if (this.fxs) { this.play(A, i, DU_0, DU_N, 1, DU_N - 2); A.erode[i] = 0.3; A.rot[i] = sym() * 0.25; }
   }
 
   private powder(x: number, y: number, z: number, vx: number, vz: number, n: number): void {
@@ -826,8 +900,8 @@ export class Fx {
       ax = (ax / l + dx) * s; ay = (ay / l + dy) * s; az = (az / l + dz) * s;
       const hot = 0.6 + rnd() * 0.8;
       // Iron sparks: near white where they leave, orange as they cool. The alpha fade does the cooling.
-      const i = B.add(x, y, z, ax, ay, az, 0.35 + rnd() * 0.75, 0.035 + rnd() * 0.02, 0.02, 16 * hot, 8.5 * hot, 2.6 * hot, 1);
-      B.grav[i] = 9.8; B.drag[i] = 0.5; B.bounce[i] = 1; B.floor[i] = floor; B.cell[i] = C_SPARK; B.streak[i] = 0.028; B.fadeK[i] = 1.6; B.rotV[i] = 0;
+      const i = B.add(x, y, z, ax, ay, az, 0.3 + rnd() * 0.7, 0.018 + rnd() * 0.012, 0.01, 13 * hot, 6.2 * hot, 1.8 * hot, 1);
+      B.grav[i] = 9.8; B.drag[i] = 0.5; B.bounce[i] = 1; B.floor[i] = floor; B.cell[i] = C_SPARK; B.streak[i] = 0.05; B.fadeK[i] = 1.6; B.rotV[i] = 0;
     }
   }
 
@@ -863,6 +937,10 @@ export class Fx {
   private splashFire(x: number, y: number, z: number, r: number): void {
     if (!this.near(x, z, 200)) return;
     const B = this.B, n = Math.round(22 * Math.max(this.rate, 0.6));
+    // The fuel going up all at once: a bright flash for a tenth of a second, and a fire light lent to it.
+    const fi = B.add(x, y + 0.6, z, 0, 0, 0, 0.12, 1.8, 3.6, 8, 4, 1.1, 0.9);
+    B.cell[fi] = C_DOT; B.fadeK[fi] = 1.2;
+    if (this.lamps.length && this.flash.t <= 0) { const fl = this.flash; fl.x = x; fl.y = y + 0.8; fl.z = z; fl.t = FLASH_T * 0.8; fl.k = 0.3; }
     for (let k = 0; k < n; k++) {
       const a = (k / n) * 6.2832 + sym() * 0.2, s = r * (1.2 + rnd() * 1.4), hot = 0.8 + rnd() * 0.6, sz = 0.5 + rnd() * 0.5;
       const i = B.add(x + Math.cos(a) * 0.2, y + 0.1, z + Math.sin(a) * 0.2, Math.cos(a) * s, 0.6 + rnd() * 1.6, Math.sin(a) * s,
@@ -1008,55 +1086,104 @@ export class Fx {
 
   /** Where a round lands. (nx, ny, nz) is the surface normal. */
   private bulletImpact(x: number, y: number, z: number, nx: number, ny: number, nz: number): void {
-    this.sparks(x + nx * 0.03, y + ny * 0.03, z + nz * 0.03, nx * 0.9, ny * 0.9 + 0.2, nz * 0.9, Math.round(6 * this.rate) + 1, 4.5);
+    const B = this.B;
+    // The hit itself: a white flash for a frame or two, a small glow round it.
+    let j = B.add(x + nx * 0.04, y + ny * 0.04, z + nz * 0.04, 0, 0, 0, 0.05, 0.14, 0.24, 9, 7, 4.5, 1);
+    B.cell[j] = C_DOT; B.fadeK[j] = 1; B.rotV[j] = 0;
+    j = B.add(x + nx * 0.06, y + ny * 0.06, z + nz * 0.06, 0, 0, 0, 0.1, 0.3, 0.5, 0.5, 0.3, 0.12, 0.8);
+    B.cell[j] = C_DOT; B.fadeK[j] = 1; B.rotV[j] = 0;
+    this.sparks(x + nx * 0.03, y + ny * 0.03, z + nz * 0.03, nx * 0.9, ny * 0.9 + 0.2, nz * 0.9, Math.round(7 * this.rate) + 2, 5.5);
     const A = this.A;
     for (let k = 0; k < 3; k++) {
       const s = 0.8 + rnd() * 1.6, tone = 0.4 + rnd() * 0.15;
       const i = A.add(x + nx * 0.05, y + ny * 0.05, z + nz * 0.05, nx * s + sym() * 0.4, ny * s + 0.3 + sym() * 0.4, nz * s + sym() * 0.4,
         0.7 + rnd() * 0.6, 0.1, 0.55 + rnd() * 0.35, tone, tone * 0.97, tone * 0.92, 0.3);
       A.drag[i] = 2.5; A.wind[i] = 1; A.erode[i] = 0.6;
+      if (this.fxs) { this.play(A, i, DU_0, DU_N, 1, DU_N - 2); A.erode[i] = 0.3; A.a[i] = 0.45; }
     }
     this.debris(x + nx * 0.05, y + ny * 0.05, z + nz * 0.05, nx * 1.5, nz * 1.5, 3, 0x77736b, 1.6);
   }
 
-  /** Flash, a fireball that rolls up and cools into dark smoke, embers, chips. scale 1 is a car's fuel tank. */
+  /**
+   * Flash, a fireball that rolls up and cools into dark smoke, a ring of dust driven out along the ground, sparks and
+   * debris thrown out on streaks, a scorch. scale 1 is a car's fuel tank. With the effects sheet (tools/blender/effects.py)
+   * the fireball and the smoke are a real explosion sim's frames (Mantaflow, Cycles), played once through.
+   */
   private explosion(x: number, y: number, z: number, scale = 1): void {
-    const A = this.A, B = this.B, k = scale, floor = Math.max(groundAt(x, z), WATER_Y) + 0.03;
-    // The blast lights the street for a moment (audit H item 6): the firework flash lifts the hemisphere light for a few frames,
-    // so no new light is added (that would recompile every material). Dimmer by day, where the sun drowns it.
+    const A = this.A, B = this.B, k = scale, floor = Math.max(groundAt(x, z), WATER_Y) + 0.03, sheet = this.fxs;
+    // The blast lights the street for a moment (audit H item 6): the firework flash lifts the hemisphere light for a few
+    // frames, and (high and medium) the last fire light is lent to the flash. Dimmer by day, where the sun drowns it.
     const fw = (this.game as unknown as { fireworks?: { addFlash(x: number, y: number, z: number, c: [number, number, number], i: number): void } }).fireworks;
     const cf = this.game.camera.position, dist = Math.hypot(x - cf.x, z - cf.z);
-    if (fw && dist < 160) fw.addFlash(x, y + 1, z, [1, 0.55, 0.22], 1.5 * Math.min(1.6, k) * (1 - dist / 160));
-    let i = B.add(x, y + 0.6 * k, z, 0, 0, 0, 0.11, 5 * k, 9 * k, 20, 14, 7, 1);
-    B.cell[i] = C_DOT; B.fadeK[i] = 1.4;
-    // The ball: launched outward, stopped by drag within a few meters, then carried up by its own heat.
-    const nBall = Math.round(40 * this.rate) + 6;
-    for (let n = 0; n < nBall; n++) {
-      const a = rnd() * 6.2832, e = rnd() * 1.3, s = (3 + rnd() * 9) * k, ch = Math.cos(e);
-      const tone = 0.035 + rnd() * 0.05;
-      i = A.add(x + sym() * 0.4 * k, y + 0.4 * k + rnd() * 0.6 * k, z + sym() * 0.4 * k, Math.cos(a) * ch * s, Math.sin(e) * s + 2 * k, Math.sin(a) * ch * s,
-        3.6 + rnd() * 2.6, 1.3 * k, (3.4 + rnd() * 2.2) * k, tone, tone, tone, 0.7);
-      A.drag[i] = 3.2; A.grav[i] = -1.6 - rnd(); A.wind[i] = 1; A.erode[i] = 0.4; A.fadeK[i] = 1.2;
-      A.heat[i] = 1.5 + rnd() * 1.1; A.heatT[i] = 0.8 + rnd() * 0.8; A.rotV[i] = sym() * 1.2;
-      this.smoke(i);
+    if (fw && dist < 160) fw.addFlash(x, y + 1, z, [1, 0.55, 0.22], (this.lamps.length ? 1 : 1.5) * Math.min(1.6, k) * (1 - dist / 160));
+    if (this.lamps.length && dist < 200) { const fl = this.flash; fl.x = x; fl.y = y + 1.2 * k; fl.z = z; fl.t = FLASH_T; fl.k = k; }
+    // The flash itself: a white-hot core for two frames and a wider orange bloom.
+    let i = B.add(x, y + 0.6 * k, z, 0, 0, 0, 0.09, 4 * k, 7 * k, 30, 24, 14, 1);
+    B.cell[i] = C_DOT; B.fadeK[i] = 1.2;
+    i = B.add(x, y + 0.8 * k, z, 0, 0, 0, 0.22, 7 * k, 12 * k, 9, 4.2, 1.3, 0.8);
+    B.cell[i] = C_DOT; B.fadeK[i] = 1;
+    if (sheet) {
+      // The fireball: a few copies of the rendered ball, each a little off the centre and turned, so the bloom is not
+      // one card. They play the sim once through (ignition to the last flames curling up) and are drawn additively over
+      // the smoke, blackbody coloured from their own brightness.
+      const nF = 4 + Math.round(3 * this.rate);
+      for (let n = 0; n < nF; n++) {
+        const a = rnd() * 6.2832, r = n === 0 ? 0 : (0.5 + rnd() * 0.9) * k, hot = 0.85 + rnd() * 0.45, sz = (n === 0 ? 6.2 : 4.4 + rnd() * 1.6) * k;
+        i = B.add(x + Math.cos(a) * r, y + (0.9 + rnd() * 0.8) * k, z + Math.sin(a) * r, Math.cos(a) * 1.5 * k, (1.4 + rnd() * 1.4) * k, Math.sin(a) * 1.5 * k,
+          1.05 + rnd() * 0.45, sz, sz * 1.25, 1.9 * hot, 0.8 * hot, 0.27 * hot, 1);
+        B.drag[i] = 2.4; B.grav[i] = -1.5; B.wind[i] = 0.5; B.fin[i] = 0.02; B.fadeK[i] = 1.8; B.erode[i] = 0.15;
+        this.play(B, i, FB_0, FB_N, 0, FB_N - 1);
+        B.rot[i] = sym() * 0.5; B.rotV[i] = sym() * 0.3;
+      }
+      // Its smoke: big rendered clouds (the same sim, later), black and rolling, rising on the heat and drifting off;
+      // glowing from inside for the first moments.
+      const nS = 6 + Math.round(8 * this.rate);
+      for (let n = 0; n < nS; n++) {
+        const a = rnd() * 6.2832, r = rnd() * 2.4 * k, tone = 0.09 + rnd() * 0.08, sz = (2.6 + rnd() * 2.2) * k, out = (1 + rnd() * 3.5) * k;
+        i = A.add(x + Math.cos(a) * r, y + (0.6 + rnd() * 3) * k, z + Math.sin(a) * r, Math.cos(a) * out, (1 + rnd() * 3.4) * k, Math.sin(a) * out,
+          6.5 + rnd() * 4, sz, sz * (1.8 + rnd() * 1.1), tone, tone * 0.96, tone * 0.92, 0.72);
+        A.drag[i] = 1.4; A.grav[i] = -0.55 - rnd() * 0.3; A.wind[i] = 1.1; A.erode[i] = 0.25; A.fadeK[i] = 1.5; A.fin[i] = 0.12;
+        A.heat[i] = 1.1 + rnd() * 0.6; A.heatT[i] = 0.7 + rnd() * 0.6;
+        this.play(A, i, BS_0, BS_N, (rnd() * 2) | 0, BS_N - 3);
+        A.rot[i] = sym() * 0.3; A.rotV[i] = sym() * 0.06;
+      }
+    } else {
+      // The painted ball: launched outward, stopped by drag within a few meters, then carried up by its own heat.
+      const nBall = Math.round(40 * this.rate) + 6;
+      for (let n = 0; n < nBall; n++) {
+        const a = rnd() * 6.2832, e = rnd() * 1.3, s = (3 + rnd() * 9) * k, ch = Math.cos(e);
+        const tone = 0.035 + rnd() * 0.05;
+        i = A.add(x + sym() * 0.4 * k, y + 0.4 * k + rnd() * 0.6 * k, z + sym() * 0.4 * k, Math.cos(a) * ch * s, Math.sin(e) * s + 2 * k, Math.sin(a) * ch * s,
+          3.6 + rnd() * 2.6, 1.3 * k, (3.4 + rnd() * 2.2) * k, tone, tone, tone, 0.7);
+        A.drag[i] = 3.2; A.grav[i] = -1.6 - rnd(); A.wind[i] = 1; A.erode[i] = 0.4; A.fadeK[i] = 1.2;
+        A.heat[i] = 1.5 + rnd() * 1.1; A.heatT[i] = 0.8 + rnd() * 0.8; A.rotV[i] = sym() * 1.2;
+        this.smoke(i);
+      }
     }
     // Soot on the road where it went off (not in the air, not on the water).
-    if (k >= 0.5 && y - floor < 1.6) this.scorch(x, z, 2.6 * Math.min(k, 2));
-    // Dust kicked out along the ground.
-    const nDust = Math.round(14 * this.rate);
+    const onGround = y - floor < 1.6;
+    if (k >= 0.5 && onGround) this.scorch(x, z, 2.6 * Math.min(k, 2));
+    // The shock: a ring of dust driven out flat along the road, fast, then hanging; a pale ring racing out under it.
+    const nDust = Math.round((sheet ? 18 : 14) * this.rate) + 2;
     for (let n = 0; n < nDust; n++) {
-      const a = rnd() * 6.2832, s = (6 + rnd() * 6) * k;
-      i = A.add(x, floor + 0.3, z, Math.cos(a) * s, 0.4, Math.sin(a) * s, 1.8 + rnd() * 1.2, 0.6 * k, 2.6 * k, 0.4, 0.38, 0.34, 0.3);
-      A.drag[i] = 2.2; A.wind[i] = 1; A.erode[i] = 0.6; A.fin[i] = 0.05;
+      const a = (n / nDust) * 6.2832 + sym() * 0.2, s = (11 + rnd() * 8) * k, kk = 0.85 + rnd() * 0.3;
+      i = A.add(x + Math.cos(a) * 0.8 * k, floor + 0.25, z + Math.sin(a) * 0.8 * k, Math.cos(a) * s, 0.5 + rnd() * 0.6, Math.sin(a) * s,
+        2.2 + rnd() * 1.6, 0.9 * k, (3 + rnd() * 1.6) * k, 0.42 * kk, 0.39 * kk, 0.34 * kk, sheet ? 0.42 : 0.3);
+      A.drag[i] = 3.4; A.wind[i] = 1; A.erode[i] = 0.5; A.fin[i] = 0.03; A.grav[i] = -0.1;
+      if (sheet) this.play(A, i, DU_0, DU_N, 1, DU_N - 2);
     }
-    // Embers: slow to fall, slow to go out.
-    const nEmb = Math.round(34 * this.rate);
+    if (onGround) {
+      i = A.add(x, floor + 0.08, z, 0, 0, 0, 0.55, 1.5 * k, 22 * k, 0.55, 0.52, 0.47, 0.32);
+      A.cell[i] = C_RING; A.flat[i] = 1; A.rotV[i] = 0; A.fadeK[i] = 1;
+    }
+    // Sparks and burning bits: white-hot streaks (motion blur) that arc, bounce once and cool to orange.
+    const nEmb = Math.round(40 * this.rate) + 4;
     for (let n = 0; n < nEmb; n++) {
-      const a = rnd() * 6.2832, e = 0.2 + rnd() * 1.2, s = (6 + rnd() * 12) * k, ch = Math.cos(e), hot = 0.5 + rnd() * 0.8;
-      i = B.add(x, y + 0.5 * k, z, Math.cos(a) * ch * s, Math.sin(e) * s, Math.sin(a) * ch * s, 1.3 + rnd() * 1.8, 0.05 + rnd() * 0.03, 0.025, 14 * hot, 6 * hot, 1.4 * hot, 1);
-      B.grav[i] = 5.5; B.drag[i] = 0.9; B.wind[i] = 1; B.bounce[i] = 1; B.floor[i] = floor; B.cell[i] = C_SPARK; B.streak[i] = 0.03; B.fadeK[i] = 1.5; B.rotV[i] = 0;
+      const a = rnd() * 6.2832, e = 0.15 + rnd() * 1.25, s = (7 + rnd() * 16) * k, ch = Math.cos(e), hot = 0.6 + rnd() * 0.9;
+      i = B.add(x, y + 0.5 * k, z, Math.cos(a) * ch * s, Math.sin(e) * s, Math.sin(a) * ch * s, 0.9 + rnd() * 1.8, 0.06 + rnd() * 0.04, 0.03, 16 * hot, 7.5 * hot, 2 * hot, 1);
+      B.grav[i] = 7.5; B.drag[i] = 0.8; B.wind[i] = 1; B.bounce[i] = 1; B.floor[i] = floor; B.cell[i] = C_SPARK; B.streak[i] = 0.05; B.fadeK[i] = 1.6; B.rotV[i] = 0;
     }
-    this.debris(x, y + 0.4, z, 0, 0, Math.round(16 * this.rate), 0x2a2a2c, 7 * k);
+    this.debris(x, y + 0.4, z, 0, 0, Math.round(18 * this.rate), 0x2a2a2c, 8 * k);
     this.game.cam.shake(clamp01(0.9 * k * (1 - Math.hypot(x - this.game.cam.focus.x, z - this.game.cam.focus.z) / 90)));
   }
 
@@ -1128,6 +1255,19 @@ export class Fx {
       l.position.set(f.x + 0.18 * Math.sin(t * 7.1 + ph), f.y + 0.6 + 0.5 * f.scale, f.z + 0.18 * Math.cos(t * 6.3 + ph));
       if (f.battery > 0) l.color.setRGB(1, 0.62 + 0.25 * f.battery, 0.4 + 0.5 * f.battery);
       else l.color.setRGB(1, 0.48, 0.17);
+    }
+    // A blast's flash takes the last light for a few tenths of a second: a hard white-orange light thrown on the street
+    // and the cars around, falling off fast. The fire it had gets it back, easing in, afterwards.
+    const fl = this.flash;
+    if (fl.t > 0) {
+      fl.t -= dt;
+      const i = this.lamps.length - 1, l = this.lamps[i], u = clamp01(fl.t / FLASH_T);
+      this.lampFire[i] = null; this.lampI[i] = 0;
+      l.intensity = 420 * fl.k * u * u * (0.35 + 0.65 * this.night);
+      l.distance = 30 + 22 * Math.min(fl.k, 2);
+      l.position.set(fl.x, fl.y, fl.z);
+      l.color.setRGB(1, 0.6 + 0.25 * u, 0.28 + 0.3 * u);
+      if (fl.t <= 0) l.intensity = 0;
     }
   }
 

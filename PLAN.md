@@ -88,6 +88,18 @@ pause card shows it already).
    out of the sight line (in progress with M3).
 5. **A reset button** ("Start over" on the pause card, and hold Backspace) (in
    progress with M3).
+### Photorealism, unit 6: explosions, smoke, steam, sparks from Blender renders: pushed Dec 10, ET
+
+Builder Opus. New `tools/blender/effects.py` (Mantaflow -> Cycles, `--only blast,steam,dust`, `--fire-only`,
+`--pack-only`, `time_scale`; works in scratch/fx6 so waveletNoiseTile.bin stays out of the repo). Sheets
+`public/textures/fx.webp` 2048x1536 (185 KB), `fx_low.webp` (52 KB). `src/fx/particles.ts`: explosion = flash +
+borrowed fire light 0.42 s, rendered fireballs over rolling rendered smoke, dust ring, bouncing spark streaks,
+scorch; Molotov break flash; engine damage steam -> grey -> black by health; tyre smoke/dust/exhaust from the dust
+burst; `emitters.steam` (hose on fire, Bolt hiss); thinner hotter sparks + impact flash; `emitters.water` hose rope +
+mist. Still 2 draw calls, no new lights. New `tools/fx/effects.mjs` (high, low, --before); all fire/net tests PASS.
+Owed: flash frame is a flat-bottomed dome; fireball core over-exposed; hose steam faint by day; damaged-car smoke
+small at distance; explosion smoke a puff, not a column; fireworks and splashes unchanged.
+
 ### Fire part two, unit 5: Engine No. 9, a real fire engine: pushed Dec 10, ET
 
 Builder Opus. `tools/blender/cars.py` kind `engine` (custom-cab pumper 9.4 x 2.5 m; roll-up doors, pump panel,
