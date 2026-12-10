@@ -52,7 +52,7 @@ import { SPECS, type VehicleKind } from './vehicleSpecs';
 
 /** Kinds with a file in public/models. Keep in step with that folder. */
 export const GLB_KINDS: readonly VehicleKind[] = [
-  'sedan', 'hatch', 'coupe', 'muscle', 'sports', 'pickup', 'van', 'taxi', 'tow', 'bus', 'cruiser', 'bolt', 'cmax',
+  'sedan', 'hatch', 'coupe', 'muscle', 'sports', 'pickup', 'van', 'taxi', 'tow', 'bus', 'cruiser', 'bolt', 'cmax', 'engine',
 ];
 
 /** Kinds with <kind>_n.webp and <kind>_o.webp beside the model. Keep in step with that folder, as GLB_KINDS. */

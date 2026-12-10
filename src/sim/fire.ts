@@ -8,11 +8,12 @@
 // Capped: never more than MAX_BLAZES at once (and no car is warmed while the cap is reached), so the town never burns down
 // and the sixteen fire emitters of fx/particles.ts are never all ours.
 //
-// THE ENGINE. A blaze left burning a few seconds is called in. A red engine (the Mule Wrecker chassis in fire-department
-// vermilion with a ladder, a hose reel and a light bar; the department's budget is what it is) is made on a street out of
-// sight 120-260 m off, drives there along the streets with its bar going (and the Patrol's siren, audio/trouble.ts), parks
-// short of the fire, and its crew of two climbs down and plays water on it: a visible arc from each nozzle, steam and
-// splashes where it lands. A blaze under the water goes out in a few seconds; a car alight under it is cooled back above
+// THE ENGINE. A blaze left burning a few seconds is called in. Engine No. 9 (kind 'engine', Dec 10: a custom-cab pumper
+// of its own, modelled in tools/blender/cars.py with its light bar, pump panel, hose bed and ladder; until then it was the
+// Mule Wrecker in vermilion with a ladder added in code) is made on a street out of sight 120-260 m off, drives there along
+// the streets with its bar going (and the Patrol's siren, audio/trouble.ts), parks short of the fire, and its crew of two
+// climb down out of the crew cab, run lines off the pump panel and play water on it: a hose on the ground from the panel to
+// each of them, a visible arc from each nozzle, steam and splashes where it lands. A blaze under the water goes out in a few seconds; a car alight under it is cooled back above
 // BURN_AT and does not go up (weapons.ts lets go of a car that is no longer burning). When nothing near it burns, the crew
 // climbs back in and the engine drives off and is taken away out of sight.
 //
@@ -53,7 +54,7 @@ import { RNG, clamp } from '../core/util';
 import type { FireHandle } from '../fx/particles';
 import { groundAt, isWater, setGroundHint, streetSurface, type RoadEdge } from '../world/plan';
 import { Beacons } from './policeAir';
-import { KINDS, SPECS } from '../ent/vehicleSpecs';
+import { ENGINE_WIRE_PAINT, KINDS, SPECS } from '../ent/vehicleSpecs';
 import { furniture, type Fuel } from '../world/ground';
 import type { Prop } from '../world/collide';
 
@@ -74,14 +75,19 @@ const CALL_AFTER = 2.5;
 /** The engine parks this far short of the fire; the crew sprays from this far. */
 const PARK_AT = 15, SPRAY_AT = 7.5;
 const DROPS = 26;
-/** Fire-department vermilion: the Mule Wrecker's third paint (vehicleSpecs.ts), so it travels as itself. */
-const ENGINE_KIND = 'tow' as const;
+/** The engine's own kind (ent/vehicleSpecs.ts, appended last). */
+const ENGINE_KIND = 'engine' as const;
 /**
- * In the traffic frames an engine's paint nibble is this (the wrecker has three paints, so it is never a paint): a guest
- * dresses the car it shows (vermilion, ladder, light bar, siren), as a cruiser's nibble says "on duty". An older page
- * shows a brick wrecker. No new frame, no new field: PROTOCOL_VERSION is unchanged.
+ * In the traffic frames an engine is the wrecker's kind index with this paint nibble (the four-bit kind field cannot hold
+ * the engine's own index; vehicleSpecs.ts wireKind / fromWire do the swap): a page that knows the engine spawns a real one,
+ * an older page shows a brick wrecker, and an older host's dressed wrecker shows here as the real engine. No new frame, no
+ * new field: PROTOCOL_VERSION is unchanged.
  */
-const ENGINE_PAINT = 15;
+const ENGINE_PAINT = ENGINE_WIRE_PAINT;
+/** Where the engine's light bar is, from its middle: along (forward) and up, metres (cars.py d_engine, the bar's lenses). */
+const BAR_ALONG = 3.28, BAR_UP = 3.07;
+/** The crew doors (along from the middle) the crew get down at; the pump panel's middle, where their lines start. */
+const CREW_DOOR = 2.3, PANEL_ALONG = 1.42;
 
 /** Crash: closing speed (m/s) from which a head-on hit can light a car; the odds reach CRASH_P at CRASH_MIN + CRASH_SPAN. */
 const CRASH_MIN = 34, CRASH_SPAN = 26, CRASH_P = 0.6;
@@ -176,7 +182,7 @@ interface Hose { p: Person; dx: number; dz: number; on: boolean }
 interface Truck {
   v: Vehicle; state: 'drive' | 'work' | 'leave'; target: Blaze | null; t: number; phase: number;
   wp: number[]; wc: number[]; pathT: number; gx: number; gz: number; stuck: number; rev: number;
-  crew: Hose[]; rig: THREE.Group; out: number;
+  crew: Hose[]; out: number;
   /** Its number in the traffic frames (host of a town), or 0. */
   wid: number;
 }
@@ -213,11 +219,18 @@ export class FireDept {
   private readonly bars: Beacons;
   private readonly drops: THREE.InstancedMesh;
   private readonly m4 = new THREE.Matrix4();
+  private readonly q = new THREE.Quaternion();
+  private readonly zAxis = new THREE.Vector3(0, 0, 1);
+  private readonly dir = new THREE.Vector3();
+  private readonly pos = new THREE.Vector3();
+  private readonly scl = new THREE.Vector3();
   private readonly camDir = new THREE.Vector3();
   private told = false;
   private hooked = false;
-  /** Guest: the host's engines shown here, dressed as engines. */
-  private readonly dressed = new Map<Vehicle, THREE.Group>();
+  /** Guest: the host's engines shown here (their light bars and sirens). */
+  private readonly dressed = new Set<Vehicle>();
+  /** The lines laid from the pump panel to each nozzle. */
+  private readonly lines: THREE.InstancedMesh;
   private scanT = 0;
 
   constructor(private readonly game: Game) {
@@ -226,6 +239,10 @@ export class FireDept {
     this.drops = new THREE.InstancedMesh(new THREE.SphereGeometry(0.11, 6, 4), mat, DROPS * 4);
     this.drops.count = 0; this.drops.frustumCulled = false;
     game.scene.add(this.drops);
+    const hose = new THREE.MeshStandardMaterial({ color: 0xc9b27a, roughness: 0.85 });
+    this.lines = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.045, 0.045, 1, 6).rotateX(Math.PI / 2).translate(0, 0, 0.5), hose, 8);
+    this.lines.count = 0; this.lines.frustumCulled = false;
+    game.scene.add(this.lines);
     capFull = () => this.full();
     igniteHook = (x, z, r, o) => this.igniteAt(x, z, r, o);
     game.on('impact', (e) => this.onImpact(e.vehicle, e.speed, e.other, e.x, e.z));
@@ -665,7 +682,7 @@ export class FireDept {
       const S = streetSurface();
       if (S) setGroundHint(S.flat(x, z) + S.liftAt(e, es) + 0.3);
       let v: Vehicle;
-      try { v = g.vehicles.spawn(ENGINE_KIND, x, z, Math.atan2(dx, dz), SPECS[ENGINE_KIND].colors[2]); } finally { if (S) setGroundHint(); }
+      try { v = g.vehicles.spawn(ENGINE_KIND, x, z, Math.atan2(dx, dz), SPECS[ENGINE_KIND].colors[0]); } finally { if (S) setGroundHint(); }
       const t = this.makeTruck(v, fx, fz);
       this.stats.dispatched++;
       if (!this.told && Math.hypot(g.player.x - fx, g.player.z - fz) < 120) {
@@ -681,29 +698,11 @@ export class FireDept {
     v.driver = 'ai';
     const t: Truck = {
       v, state: 'drive', target: null, t: 0, phase: this.rng.next(), wp: [], wc: [], pathT: 0, gx, gz, stuck: 0, rev: 0,
-      crew: [], rig: this.rig(), out: 0, wid: 0,
+      crew: [], out: 0, wid: 0,
     };
     this.trucks.push(t);
     this.units.push({ v, state: 'drive' });
     return t;
-  }
-
-  /** What makes a wrecker an engine: a ladder along the top, a hose reel, white stripes. */
-  private rig(): THREE.Group {
-    const g = new THREE.Group();
-    const chrome = new THREE.MeshStandardMaterial({ color: 0xd8d8d0, metalness: 0.8, roughness: 0.3 });
-    const white = new THREE.MeshStandardMaterial({ color: 0xf2eee4, roughness: 0.6 });
-    const hose = new THREE.MeshStandardMaterial({ color: 0xc9b98a, roughness: 0.9 });
-    const add = (geo: THREE.BufferGeometry, m: THREE.Material, x: number, y: number, z: number): THREE.Mesh => {
-      const o = new THREE.Mesh(geo, m); o.position.set(x, y, z); g.add(o); return o;
-    };
-    for (const s of [-0.42, 0.42]) add(new THREE.BoxGeometry(0.07, 0.07, 4.6), chrome, s, 0.18, -0.6);
-    for (let k = 0; k < 10; k++) add(new THREE.BoxGeometry(0.84, 0.05, 0.05), chrome, 0, 0.18, -2.8 + k * 0.48);
-    const reel = add(new THREE.CylinderGeometry(0.42, 0.42, 0.7, 14), hose, 0, -0.35, -2.3);
-    reel.rotation.z = Math.PI / 2;
-    for (const s of [-1.13, 1.13]) add(new THREE.BoxGeometry(0.02, 0.16, 5.6), white, s, -1.35, -0.1);
-    this.game.scene.add(g);
-    return g;
   }
 
   removeTruck(t: Truck): void {
@@ -712,11 +711,10 @@ export class FireDept {
     this.stats.gone++;
   }
 
-  /** The department lets go of an engine: crew, rig, books (and, freeWid, its number on the wire). The car itself stays. */
+  /** The department lets go of an engine: crew, books (and, freeWid, its number on the wire). The car itself stays. */
   private dropTruck(t: Truck, freeWid: boolean): void {
     for (const c of t.crew) this.game.people.remove(c.p);
     t.crew.length = 0;
-    t.rig.removeFromParent();
     const i = this.trucks.indexOf(t);
     if (i >= 0) this.trucks.splice(i, 1);
     const u = this.units.findIndex((o) => o.v === t.v);
@@ -748,7 +746,6 @@ export class FireDept {
     }
     const unit = this.units.find((o) => o.v === v);
     if (unit) unit.state = t.state === 'leave' ? 'leave' : 'drive';
-    this.place(t);
     if (t.state === 'drive') {
       if (!t.target || !this.blazes.includes(t.target)) { t.target = this.nextTarget(t); if (t.target) t.target.truck = t; }
       if (!t.target) { this.leave(t); return; }
@@ -757,7 +754,8 @@ export class FireDept {
       if (d < PARK_AT || (d < PARK_AT + 10 && Math.abs(v.speed) < 1 && t.stuck > 0.6)) { this.arrive(t); return; }
       // Hopelessly stuck out of sight: the dispatcher's map has a shortcut.
       if (t.t > 75 && !this.inView(v.x, v.z)) { this.hop(t); }
-      this.route(t, t.gx, t.gz, 17, dt);
+      // A loaded engine stops slowly: ease off well before the fire, or it ends up with its bumper in it.
+      this.route(t, t.gx, t.gz, Math.max(5, Math.min(17, 3 + (d - PARK_AT) * 0.45)), dt);
     } else if (t.state === 'work') {
       v.ctl.accel = 0; v.ctl.steer = 0; v.ctl.handbrake = true; v.ctl.horn = false;
       this.work(t, dt);
@@ -784,14 +782,15 @@ export class FireDept {
     t.state = 'work'; t.t = 0;
     this.stats.arrived++;
     const s = Math.sin(v.h), c = Math.cos(v.h);
+    // Down out of the crew cab's back doors, one each side.
     for (const side of [-1, 1]) {
-      const x = v.x - c * side * (v.hw + 0.8) - s * 1.5, z = v.z + s * side * (v.hw + 0.8) - c * 1.5;
+      const x = v.x - c * side * (v.hw + 0.6) + s * CREW_DOOR, z = v.z + s * side * (v.hw + 0.6) + c * CREW_DOOR;
       const p = g.people.spawn(x, z, v.h, { ...CREW_LOOK, skin: [0xc68e6a, 0x8d5a3b, 0xe2b594, 0x6b4630][this.rng.int(0, 3)] });
       t.crew.push({ p, dx: 0, dz: 1, on: false });
     }
     if (Math.hypot(g.player.x - v.x, g.player.z - v.z) < 90) g.hud.toast(this.rng.pick([
       'The Fire Department has arrived. Please stand back and look sorry.',
-      'Engine No. 9, on scene. Formerly a tow truck. Do not mention it.',
+      'Engine No. 9, on scene. It used to be a tow truck. It got better.',
       'Firefighters on scene. They have seen worse. Not much worse.',
     ]), 4);
   }
@@ -882,23 +881,34 @@ export class FireDept {
     t.gx = v.x + Math.sin(a) * 260; t.gz = v.z + Math.cos(a) * 260;
   }
 
-  /** The rig and the light bar follow the engine. */
-  private place(t: Truck): void { this.placeRig(t.v, t.rig); }
-  private placeRig(v: Vehicle, r: THREE.Group): void {
-    const h = v.spec.height;
-    r.position.set(v.x, v.y + h, v.z);
-    r.rotation.set(v.pitch ?? 0, v.h, 0, 'YXZ');
-    r.visible = true;
+  /** The light bar's lenses on the roof of an engine. */
+  private bar(v: Vehicle, phase: number): void {
+    const s = Math.sin(v.h), c = Math.cos(v.h);
+    this.bars.bar(v.x + s * BAR_ALONG, v.y + BAR_UP, v.z + c * BAR_ALONG, v.h, phase);
   }
 
   private draw(): void {
     const bars = this.bars;
     bars.begin();
-    let n = 0;
+    let n = 0, nl = 0;
     const m = this.m4, now = this.game.time;
     for (const t of this.trucks) {
       const v = t.v, sh = Math.sin(v.h), ch = Math.cos(v.h);
-      if (t.state !== 'leave') bars.bar(v.x + sh * 1.9, v.y + v.spec.height + 0.3, v.z + ch * 1.9, v.h, t.phase);
+      if (t.state !== 'leave') this.bar(v, t.phase);
+      t.crew.forEach((c, k) => {
+        if (t.state !== 'work' || nl >= 8) return;
+        // The line off the pump panel (on the nozzle's side of the engine) along the ground to the nozzle.
+        const side = (c.p.x - v.x) * ch - (c.p.z - v.z) * sh >= 0 ? -1 : 1;
+        const al = PANEL_ALONG - k * 0.35, off = v.hw + 0.05;
+        const px = v.x + sh * al - ch * side * off, pz = v.z + ch * al + sh * side * off;
+        const py = groundAt(px, pz) + 1.0;
+        const ex = c.p.x - Math.sin(c.p.h) * 0.15, ez = c.p.z - Math.cos(c.p.h) * 0.15, ey = c.p.y + 0.06;
+        const dx = ex - px, dy = ey - py, dz = ez - pz, len = Math.hypot(dx, dy, dz);
+        if (len < 0.3) return;
+        this.q.setFromUnitVectors(this.zAxis, this.dir.set(dx / len, dy / len, dz / len));
+        m.compose(this.pos.set(px, py, pz), this.q, this.scl.set(1, 1, len));
+        this.lines.setMatrixAt(nl++, m);
+      });
       for (const c of t.crew) {
         if (!c.on) continue;
         // An arc from the nozzle to the fire, drops running along it.
@@ -914,10 +924,12 @@ export class FireDept {
         }
       }
     }
-    for (const v of this.dressed.keys()) bars.bar(v.x + Math.sin(v.h) * 1.9, v.y + v.spec.height + 0.3, v.z + Math.cos(v.h) * 1.9, v.h, (v.id * 0.37) % 1);
+    for (const v of this.dressed) this.bar(v, (v.id * 0.37) % 1);
     bars.end();
     this.drops.count = n;
     this.drops.instanceMatrix.needsUpdate = true;
+    this.lines.count = nl;
+    this.lines.instanceMatrix.needsUpdate = true;
   }
 
   // ── Multiplayer ─────────────────────────────────────────────────────────────
@@ -939,11 +951,12 @@ export class FireDept {
       },
       has: (v) => sh.mode === 'host' && this.trucks.some((t) => t.v === v && t.wid !== 0),
       adopt: (v, wid, paint, host) => {
-        if (v.spec.kind !== ENGINE_KIND || paint !== ENGINE_PAINT) return false;
+        // (The shown car is spawned as the engine from the wrecker's index and ENGINE_PAINT: its kind says it all.)
+        if (v.spec.kind !== ENGINE_KIND) return false;
+        void paint;
         this.undress();
         const t = this.makeTruck(v, v.x, v.z), tr = sh.sim;
         t.wid = host && tr && tr.holdWid(wid) ? wid : 0;
-        v.color = SPECS[ENGINE_KIND].colors[2];
         // A new host takes an engine on where it stands and sends it home (whatever still burns calls its own).
         this.leave(t);
         return true;
@@ -965,28 +978,27 @@ export class FireDept {
     };
   }
 
-  /** Guest: every engine of the host's being shown here gets its paint, ladder, light bar and siren. */
+  /**
+   * Guest: every engine of the host's being shown here (net/shared.ts spawns the kind 'engine' for the wrecker's index
+   * with ENGINE_PAINT, vehicleSpecs.ts fromWire) gets its light bar and the siren.
+   */
   private dress(): void {
-    const sh = this.game.net?.shared, kind = KINDS.indexOf(ENGINE_KIND);
+    const sh = this.game.net?.shared, kind = KINDS.indexOf('tow');
     if (!sh) return;
     const live = new Set<Vehicle>();
     sh.eachShown((_wid, v, k, paint) => {
-      if (k !== kind || paint !== ENGINE_PAINT || v.removed || v.wreck) return;
+      if (v.spec.kind !== ENGINE_KIND || k !== kind || paint !== ENGINE_PAINT || v.removed || v.wreck) return;
       live.add(v);
-      let r = this.dressed.get(v);
-      if (!r) { r = this.rig(); this.dressed.set(v, r); this.units.push({ v, state: 'drive' }); }
-      v.color = SPECS[ENGINE_KIND].colors[2];
-      this.placeRig(v, r);
+      if (!this.dressed.has(v)) { this.dressed.add(v); this.units.push({ v, state: 'drive' }); }
     });
-    for (const [v, r] of this.dressed) if (!live.has(v)) {
-      r.removeFromParent(); this.dressed.delete(v);
+    for (const v of this.dressed) if (!live.has(v)) {
+      this.dressed.delete(v);
       const u = this.units.findIndex((o) => o.v === v); if (u >= 0) this.units.splice(u, 1);
     }
   }
 
   private undress(): void {
-    for (const [v, r] of this.dressed) {
-      r.removeFromParent();
+    for (const v of this.dressed) {
       const u = this.units.findIndex((o) => o.v === v); if (u >= 0) this.units.splice(u, 1);
     }
     this.dressed.clear();
@@ -1108,7 +1120,7 @@ export class FireDept {
   readonly tankHit = tankHit;
 
   /** For the tests. */
-  info(): { blazes: { kind: string; x: number; z: number; water: number; age: number; battery: boolean; need: number; smoulder: number; relit: number; scale: number; fuel: Fuel | null; life: number }[]; trucks: { state: string; x: number; z: number; crew: number; spraying: number; d: number }[]; stats: FireDept['stats'] } {
+  info(): { blazes: { kind: string; x: number; z: number; water: number; age: number; battery: boolean; need: number; smoulder: number; relit: number; scale: number; fuel: Fuel | null; life: number }[]; trucks: { state: string; kind: string; x: number; z: number; crew: number; spraying: number; d: number }[]; stats: FireDept['stats'] } {
     return {
       blazes: this.blazes.map((b) => ({
         kind: b.kind, x: +b.x.toFixed(1), z: +b.z.toFixed(1), water: +b.water.toFixed(2), age: +b.age.toFixed(1),
@@ -1116,7 +1128,7 @@ export class FireDept {
         fuel: b.prop ? furniture.fuelOf(b.prop) : null, life: +b.life.toFixed(1),
       })),
       trucks: this.trucks.map((t) => ({
-        state: t.state, x: +t.v.x.toFixed(1), z: +t.v.z.toFixed(1), crew: t.crew.length, spraying: t.crew.filter((c) => c.on).length,
+        state: t.state, kind: t.v.spec.kind, x: +t.v.x.toFixed(1), z: +t.v.z.toFixed(1), crew: t.crew.length, spraying: t.crew.filter((c) => c.on).length,
         d: t.target ? +Math.hypot(t.target.x - t.v.x, t.target.z - t.v.z).toFixed(1) : -1,
       })),
       stats: { ...this.stats },

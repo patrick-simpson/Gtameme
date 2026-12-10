@@ -14,7 +14,11 @@ export type VehicleKind =
   // The Budget Line's locomotive (world/train.ts drives it; never in traffic, never spawned).
   | 'train'
   // Dithers Wheels and Riverside Rides (world/rentals.ts): a pedal bike and an electric kick scooter. Appended last: kinds go on the wire by index.
-  | 'bike' | 'scooter';
+  | 'bike' | 'scooter'
+  // Port Calamity Fire Department Engine No. 9 (sim/fire.ts; Dec 10). Appended last: kinds go on the wire by index. Never
+  // in traffic. The traffic frames have four bits for a kind (0..15), so an engine travels there as the wrecker's index
+  // with paint ENGINE_WIRE_PAINT (wireKind / fromWire below), as it always has; everywhere else its own index.
+  | 'engine';
 
 export interface VehicleSpec {
   kind: VehicleKind;
@@ -170,7 +174,22 @@ export const SPECS: Record<VehicleKind, VehicleSpec> = {
     mass: 75, topSpeed: 7, accel: 3.4, brake: 6, grip: 9, steer: 0.62, drive: 'rwd',
     colors: [0x7fb0bd, 0xe4572e, 0xf0a202, 0x5b3a4a], common: 0,
   },
+  // A modern American custom-cab pumper (tools/blender/cars.py 'engine'): 9.4 m, about 14 t laden with water, slow
+  // off the line, governed to about 65 mph, and it takes a while to stop. The siren and bar are sim/fire.ts's.
+  engine: {
+    kind: 'engine', name: 'Port Calamity Engine No. 9',
+    length: 9.4, width: 2.5, height: 2.95, wheelbase: 5.2, track: 2.06, wheelR: 0.52, wheelW: 0.3,
+    mass: 14000, topSpeed: 29, accel: 3.2, brake: 8, grip: 5.2, steer: 0.62, drive: 'rwd',
+    colors: [0xc8231b], common: 0,
+  },
 };
+
+/**
+ * The traffic frames carry a kind in four bits (net/protocol.ts putCar), so only kinds 0..15 fit. The engine (index 18)
+ * goes there as the Mule Wrecker with this paint, which no wrecker has: a page that knows the engine shows the engine,
+ * an older page a brick wrecker. Used by net/shared.ts and net/cars.ts; sim/fire.ts reads it to know its own engines.
+ */
+export const ENGINE_WIRE_PAINT = 15;
 
 /** The two rental cycles (world/rentals.ts). */
 export const isCycleKind = (k: VehicleKind): boolean => k === 'bike' || k === 'scooter';
@@ -180,6 +199,16 @@ export const BOAT_KINDS: readonly VehicleKind[] = ['speedboat', 'jetski'];
 export const isBoatKind = (k: VehicleKind): boolean => k === 'speedboat' || k === 'jetski';
 
 export const KINDS = Object.keys(SPECS) as VehicleKind[];
+
+/** A kind and paint index as the traffic frames carry them. */
+export function wireKind(kind: VehicleKind, paint: number): { kind: number; paint: number } {
+  return kind === 'engine' ? { kind: KINDS.indexOf('tow'), paint: ENGINE_WIRE_PAINT } : { kind: KINDS.indexOf(kind), paint };
+}
+/** The kind a traffic record means (undefined for an index this page does not know). */
+export function fromWire(kind: number, paint: number): VehicleKind | undefined {
+  const k = KINDS[kind];
+  return k === 'tow' && paint === ENGINE_WIRE_PAINT ? 'engine' : k;
+}
 
 /**
  * Passenger seats (riding together, net/ride.ts), in the order they are offered: [across, along, up], meters. `across`
@@ -206,6 +235,8 @@ export const PASSENGER_SEATS: Record<VehicleKind, readonly (readonly [number, nu
   speedboat: [[1.0, 0, 0], [0.5, -1.55, 0], [-0.2, -1.55, 0]],
   jetski: [[0.4, -0.6, 0.06]],
   train: [], bike: [], scooter: [],
+  // The officer's seat across the cab and the two forward-facing crew seats behind.
+  engine: [[0.85, 0, 0], [-0.55, -1.1, 0], [0.55, -1.1, 0]],
 };
 
 /**
@@ -219,6 +250,7 @@ export const CUSHION: Record<VehicleKind, number> = {
   speedboat: 0.46, jetski: 0.7, train: 2.6,
   // Saddle height; the scooter rider stands on the deck (its top, 0.19 m).
   bike: 0.9, scooter: 0.19,
+  engine: 1.4,
 };
 /** Seats this far behind the driver's door (the model's seat), meters: the tow truck's door line is ahead of its cab's seats. */
 export const SEAT_BACK: Partial<Record<VehicleKind, number>> = { tow: 0.75 };

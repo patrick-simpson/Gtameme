@@ -48,9 +48,9 @@ const ACCEL_K = 0.63;
 // The bus tops out at 60 mph, so its 0-60 time is nearly its whole run; without
 // help it takes most of a minute.
 // The sedan and the hatch are what a stranger drives first, so they get a little more than their sheet says.
-const ACCEL_TUNE: Partial<Record<VehicleKind, number>> = { bike: 1.5, scooter: 1.25, bus: 1.7, tow: 1.15, van: 1.1, sedan: 1.13, hatch: 1.14 };
+const ACCEL_TUNE: Partial<Record<VehicleKind, number>> = { bike: 1.5, scooter: 1.25, bus: 1.7, tow: 1.15, engine: 1.3, van: 1.1, sedan: 1.13, hatch: 1.14 };
 /** Feet off the pedals, the heavy ones lose speed faster. */
-const COAST: Partial<Record<VehicleKind, number>> = { bus: 1.5, tow: 1.5, van: 1.2 };
+const COAST: Partial<Record<VehicleKind, number>> = { bus: 1.5, tow: 1.5, van: 1.2, engine: 1.5 };
 /** The engine's pull would run out this far past top speed; a governor cuts it at top speed instead, so cars reach their figure rather than creep up on it. */
 const OVERRUN = 1.08;
 

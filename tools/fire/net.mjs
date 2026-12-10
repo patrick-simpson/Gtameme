@@ -6,7 +6,7 @@
 // Two visitors. On the host: a parked car beside both players is set alight. Checks:
 //  - the guest sees it alight, then burnt out (car health rides the traffic frames, as before);
 //  - the host's department dispatches an engine; the guest runs none of its own (no blazes, no trucks there);
-//  - the guest is shown that engine dressed as one (the wrecker kind, paint nibble ENGINE_PAINT: vermilion, rig, bar,
+//  - the guest is shown that engine as the real thing (kind 'engine', sent as the wrecker's index with paint nibble ENGINE_PAINT; bar,
 //    a siren unit), and it comes up the street to the fire on the guest's screen too;
 //  - no page errors.
 // PASS/FAIL per check; exits 1 on a FAIL.
@@ -49,10 +49,10 @@ try {
   const guestView = () => guest.page.evaluate(([x, z]) => {
     const g = window.__game.game, f = g.systems.find((s) => s.tag === 'fire');
     const near = g.vehicles.list.filter((v) => Math.hypot(v.x - x, v.z - z) < 3);
-    const eng = g.vehicles.list.filter((v) => v.spec.kind === 'tow' && v.shared && v.color === 0xc8361e || (v.spec.kind === 'tow' && f.dressed.has(v)));
+    const eng = g.vehicles.list.filter((v) => v.spec.kind === 'engine' && v.shared);
     return {
       alight: near.some((v) => !v.wreck && v.health < 20), wreck: near.some((v) => v.wreck),
-      dressed: f.dressed.size, units: f.units.length, ownBlazes: f.blazes.length, ownTrucks: f.trucks.length,
+      dressed: f.dressed.size, units: f.units.length, kinds: eng.map((v) => v.spec.kind), wreckers: g.vehicles.list.filter((v) => v.spec.kind === 'tow' && v.shared).length, ownBlazes: f.blazes.length, ownTrucks: f.trucks.length,
       engine: eng.length ? Math.round(Math.min(...eng.map((v) => Math.hypot(v.x - x, v.z - z)))) : -1,
     };
   }, [spot.x, spot.z]);
@@ -86,8 +86,8 @@ try {
   check(!!wreck, 'the guest sees it burnt out');
   const hostSent = await wait(async () => (await host.page.evaluate(() => window.__game.game.systems.find((s) => s.tag === 'fire').info().stats.dispatched)) > 0, 60000);
   check(!!hostSent, 'the host dispatches an engine');
-  const shown = await wait(async () => { const v = await guestView(); return v.dressed > 0 ? v : null; }, 60000);
-  check(!!shown, 'the guest is shown the engine, dressed (rig, light bar, siren unit)', shown ? `${shown.dressed} dressed, ${shown.units} siren units, ${shown.engine} m off` : '');
+  const shown = await wait(async () => { const v = await guestView(); return v.dressed > 0 && v.kinds.length > 0 ? v : null; }, 60000);
+  check(!!shown, 'the guest is shown the engine as kind engine (light bar, siren unit)', shown ? `kinds ${shown.kinds}, ${shown.dressed} dressed, ${shown.units} siren units, ${shown.engine} m off` : '');
   const g1 = await guestView();
   check(g1.ownBlazes === 0 && g1.ownTrucks === 0, 'the guest runs no fire or engines of its own', JSON.stringify(g1));
   const closer = await wait(async () => { const v = await guestView(); return v.engine >= 0 && v.engine < 40 ? v : null; }, 150000, 1000);

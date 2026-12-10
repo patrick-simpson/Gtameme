@@ -88,6 +88,21 @@ pause card shows it already).
    out of the sight line (in progress with M3).
 5. **A reset button** ("Start over" on the pause card, and hold Backspace) (in
    progress with M3).
+### Fire part two, unit 5: Engine No. 9, a real fire engine: pushed Dec 10, ET
+
+Builder Opus. `tools/blender/cars.py` kind `engine` (custom-cab pumper 9.4 x 2.5 m; roll-up doors, pump panel,
+light bar, ladder, hose bed, "PORT CALAMITY FIRE DEPT." / "ENGINE 9 WE TRIED", plate PCFD 9). 43,877 tris over 3
+LODs; engine.glb 2,231 KB + engine_n/o.webp 81/167 KB; cars_far.glb 877 -> 1,006 KB; budgets added; check 47 OK.
+cars.py: box() bevel faces no longer default to paint (affects other kinds on their next export, unseen); new
+rear_glass option. `vehicleSpecs.ts` 'engine' appended last (14 t, 29 m/s, common 0); `wireKind()/fromWire()` send it
+in traffic frames as tow + paint 15 (4-bit kind field), so PROTOCOL_VERSION is unchanged. fire.ts: new kind,
+flashers on the model's bar, crew from the crew doors, hose lines on the ground, eases in and stops ~12 m off.
+Diesel sound and air horns, cab view. Tests: spread/net (guest sees kind engine)/props/ignite/molotov/flamer/
+net weapons ALL PASS; all 14 kinds load at high and low.
+Owed: engine.glb is the biggest car file (loads last; phones use the far file); cars_far +130 KB for everyone;
+cars.py's quit expression hangs Blender (use os._exit(0)); older pages show a player-driven engine as on foot;
+stolen engine can't do tow jobs; light-bar numbers fixed to the model; crew don't stand at the panel.
+
 ### Fire part two, unit 4: the flamethrower ("Patio Heater"): pushed Dec 10, ET
 
 Builder Opus. New `src/ent/flamer.ts`, `tools/blender/flamer.py` -> `public/models/flamer.glb` (159 KB, 4,290 tris,

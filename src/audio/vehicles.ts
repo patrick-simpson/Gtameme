@@ -60,6 +60,8 @@ export const ENGINES: Record<VehicleKind, EngineSpec> = {
   van: { cyl: 4, idle: 800, redline: 4300, gears: FIVE, shift: 0.42, p: 0.9, half: 0.35, low: 0.18, odd: 0.1, bright: 2800, breath: 0.4, clatter: 0.7, beat: 0.004, level: 0.85 },
   tow: { cyl: 6, idle: 640, redline: 3200, gears: FIVE, shift: 0.5, p: 0.95, half: 0.5, low: 0.3, odd: 0.14, bright: 2200, breath: 0.6, clatter: 0.85, beat: 0.006, level: 1 },
   bus: { cyl: 6, idle: 580, redline: 2600, gears: FOUR, shift: 0.7, p: 1.0, half: 0.45, low: 0.35, odd: 0.12, bright: 1800, breath: 0.7, clatter: 0.6, beat: 0.005, level: 1 },
+  // Engine No. 9: a big straight-six diesel under the cab, the bus's lungs with more clatter.
+  engine: { cyl: 6, idle: 560, redline: 2500, gears: FIVE, shift: 0.65, p: 1.0, half: 0.5, low: 0.38, odd: 0.13, bright: 1700, breath: 0.75, clatter: 0.8, beat: 0.006, level: 1.05 },
   // A hard V8: the same eight, tighter and brighter, less lope.
   cruiser: { cyl: 8, idle: 760, redline: 6400, gears: FIVE, shift: 0.18, p: 0.7, half: 0.4, low: 0.14, odd: 0.07, bright: 6000, breath: 0.6, clatter: 0, beat: 0.005, level: 1 },
   bolt: { cyl: 0, idle: 0, redline: 9000, gears: [1], shift: 0, p: 1, half: 0, low: 0, odd: 0, bright: 6000, breath: 0, clatter: 0, beat: 0, level: 0.5 },
@@ -441,6 +443,8 @@ export const HORNS: Record<VehicleKind, HornSpec> = {
   // Air horns: lower, slower to speak, and a tritone-ish interval nobody would choose for a car.
   tow: { f: [277, 349], attack: 0.05, bright: 1700, level: 1.02 },
   bus: { f: [185, 233, 277], attack: 0.08, bright: 1400, level: 1.02 },
+  // Fire-engine air horns: deep, three notes, not asking.
+  engine: { f: [156, 196, 233], attack: 0.07, bright: 1300, level: 1.05 },
   cruiser: { f: [440, 587], attack: 0.006, bright: 3600, level: 0.94 },
   // The Bolt's is polite.
   bolt: { f: [415, 523], attack: 0.016, bright: 2000, level: 0.71 },
@@ -585,7 +589,7 @@ export class VehicleSounds {
       else if (!v.ctl.horn && this.horn) { this.horn.release(t); this.horn = null; }
       // Reversing in something long: beep, beep.
       const k = v.spec.kind;
-      if ((k === 'tow' || k === 'bus') && v.speed < -0.4 && v.ctl.accel < 0) {
+      if ((k === 'tow' || k === 'bus' || k === 'engine') && v.speed < -0.4 && v.ctl.accel < 0) {
         if (this.nextBeep < t) this.nextBeep = t + 0.02;
         if (this.nextBeep < t + 0.15) { core.gate(this.beep.gain, this.nextBeep, 0.004, 1, 0.3, 0.01); this.nextBeep += 0.66; }
       }

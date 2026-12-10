@@ -33,7 +33,7 @@
 import type { Game } from '../core/game';
 import type { Vehicle } from '../core/api';
 import { angleDiff } from '../core/util';
-import { KINDS, SPECS } from '../ent/vehicleSpecs';
+import { SPECS, fromWire, wireKind } from '../ent/vehicleSpecs';
 import { paintOf } from '../ent/weapons';
 import { Ambient } from '../sim/ambient';
 import type { Anchor, RoadPed, Traffic } from '../sim/traffic';
@@ -238,7 +238,7 @@ export class SharedTraffic {
   adoptShown(wid: number, v: Vehicle): boolean {
     if (this.mode !== 'guest' || wid === 0 || this.cars.has(wid)) return false;
     this.game.vehicles.setShared(v, true);
-    const s = this.show(wid, KINDS.indexOf(v.spec.kind), paintIndex(v), v);
+    const w = wireKind(v.spec.kind, paintIndex(v)), s = this.show(wid, w.kind, w.paint, v);
     const a = blank();
     a.t = performance.now(); a.x = v.x; a.y = v.y; a.z = v.z; a.yaw = v.h; a.pitch = v.pitch; a.roll = v.roll;
     a.flags = TrafficFlag.Driverless | (damageNibble(v.health, !!v.wreck) << TRAFFIC_DAMAGE_SHIFT);
@@ -267,7 +267,7 @@ export class SharedTraffic {
         const now = performance.now();
         const let_go = (wid: number, v: Vehicle, driverless: boolean, paint = -1): void => {
           g.vehicles.setShared(v, true);
-          const s = this.show(wid, KINDS.indexOf(v.spec.kind), paint >= 0 ? paint : paintIndex(v), v);
+          const w = wireKind(v.spec.kind, paint >= 0 ? paint : paintIndex(v)), s = this.show(wid, w.kind, w.paint, v);
           const a = blank();
           a.t = now; a.x = v.x; a.y = v.y; a.z = v.z; a.yaw = v.h; a.speed = v.speed; a.pitch = v.pitch; a.roll = v.roll;
           a.flags = (driverless ? TrafficFlag.Driverless : 0) | (damageNibble(v.health, !!v.wreck) << TRAFFIC_DAMAGE_SHIFT);
@@ -350,8 +350,9 @@ export class SharedTraffic {
       n++;
       const sp = v.speed, ctl = v.ctl;
       r.id = wid;
-      r.kind = KINDS.indexOf(v.spec.kind);
-      r.paint = paint >= 0 ? paint : paintIndex(v);
+      // (Through wireKind: the fire engine has no four-bit index of its own and goes as the wrecker with its paint.)
+      const wk = wireKind(v.spec.kind, paint >= 0 ? paint : paintIndex(v));
+      r.kind = wk.kind; r.paint = wk.paint;
       r.x = v.x; r.y = v.y; r.z = v.z; r.yaw = v.h;
       r.speed = Math.abs(sp) < 0.12 ? 0 : sp;
       r.steer = driverless ? 0 : ctl.steer;
@@ -518,7 +519,7 @@ export class SharedTraffic {
     const t = this.sendT + this.offset, seq = ++this.seq, g = this.game;
 
     for (let i = 0; i < f.n; i++) {
-      const c = f.cars[i], kind = KINDS[c.kind];
+      const c = f.cars[i], kind = fromWire(c.kind, c.paint);
       if (!kind || c.id === 0) continue;
       let s = this.cars.get(c.id);
       // The number has gone round to another car.

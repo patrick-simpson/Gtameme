@@ -70,12 +70,14 @@ try {
   // Light the second car.
   await t.page.evaluate(() => { window.__row[1].health = 12; });
   let s, maxFires = 0, firstWreck = -1, spreadAt = -1, dispatchAt = -1, arriveAt = -1, sprayAt = -1, outAt = -1, leaveAt = -1, maxTrucks = 0;
+  const kinds = new Set();
   let shotFire = false, shotSpray = false;
   for (let sec = 1; sec <= 300; sec++) {
     await t.step(60);
     s = await fire();
     maxFires = Math.max(maxFires, s.blazes.length + s.alight);
     maxTrucks = Math.max(maxTrucks, s.trucks.length);
+    for (const k of s.trucks) kinds.add(k.kind);
     if (firstWreck < 0 && s.row[1] === 'wreck') firstWreck = sec;
     const others = s.row.filter((r, i) => i !== 1 && (r === 'wreck' || r === 'fire')).length;
     if (spreadAt < 0 && others > 0) spreadAt = sec;
@@ -112,6 +114,7 @@ try {
   check(outAt > 0, 'every fire goes out', `at ${outAt}s`);
   check(leaveAt > 0, 'the engine leaves', `at ${leaveAt}s`);
   check(maxTrucks <= 2, 'at most two engines', `max ${maxTrucks}`);
+  check(kinds.size === 1 && kinds.has('engine'), 'the engine is Engine No. 9 (kind engine), not a dressed wrecker', [...kinds].join(','));
 
   // Grass: never in rain.
   const rain = await t.page.evaluate(async () => {

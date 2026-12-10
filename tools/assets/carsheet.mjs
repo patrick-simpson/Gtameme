@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const M = path.join(ROOT, 'public', 'models');
-const KINDS = ['sedan', 'hatch', 'coupe', 'muscle', 'sports', 'pickup', 'van', 'taxi', 'tow', 'bus', 'cruiser', 'bolt', 'cmax'];
+const KINDS = ['sedan', 'hatch', 'coupe', 'muscle', 'sports', 'pickup', 'van', 'taxi', 'tow', 'bus', 'cruiser', 'bolt', 'cmax', 'engine'];
 const COLS = 4, ROWS = 4, CELL = 1024, W = COLS * CELL, H = ROWS * CELL;
 const n = Buffer.alloc(W * H * 3), o = Buffer.alloc(W * H * 3, 255);
 for (let i = 0; i < W * H; i++) { n[i * 3] = 128; n[i * 3 + 1] = 128; n[i * 3 + 2] = 255; }

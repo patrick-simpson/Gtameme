@@ -25,7 +25,7 @@ export type Rig = 'car' | 'truck' | 'bus' | 'bike' | 'scooter' | 'loco' | 'ferry
 const RAIL_SEAT = 9700, FERRY_SEAT = 9701, TRAIN_CAB = 9500;
 
 const CAR_KINDS: readonly VehicleKind[] = ['sedan', 'hatch', 'coupe', 'muscle', 'sports', 'taxi', 'cruiser', 'bolt', 'cmax'];
-const TRUCK_KINDS: readonly VehicleKind[] = ['pickup', 'van', 'tow'];
+const TRUCK_KINDS: readonly VehicleKind[] = ['pickup', 'van', 'tow', 'engine'];
 
 /** Where the camera sits and faces this frame, for the rig. */
 export interface Eye {
@@ -81,6 +81,7 @@ const CAB: Partial<Record<VehicleKind, { cw: number; belt: number; e: number; ro
   cruiser: { cw: 0.84, belt: 0.935, e: 0, roof: 1.355, hc: 0.955, nose: 2.32 },
   bolt: { cw: 1.24, belt: 1.01, e: 0.075, roof: 1.5, hc: 1.085, nose: 2.14 },
   cmax: { cw: 1.18, belt: 0.95, e: 0.12, roof: 1.52, hc: 0.995, nose: 2.224 },
+  engine: { cw: 3.75, belt: 1.66, e: 0.82, roof: 2.95, hc: 1.62, nose: 4.15 },
 };
 
 /** The driver's eye in the car's own frame (x left, y up, z forward): [x, y, z]. */

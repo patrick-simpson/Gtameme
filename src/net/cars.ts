@@ -41,7 +41,7 @@
 import type { Game } from '../core/game';
 import type { ParkedSpot, Vehicle } from '../core/api';
 import { angleDiff } from '../core/util';
-import { KINDS, SPECS, type VehicleKind } from '../ent/vehicleSpecs';
+import { KINDS, SPECS, fromWire, wireKind, type VehicleKind } from '../ent/vehicleSpecs';
 import { charCar } from '../ent/weapons';
 import {
   CAR_HIT_HZ, CarClass, GRANT_BYTES, LEAVE_BYTES, LEFT_BYTES, PARKED_CHANGE_BYTES, PARKED_HEADER_BYTES, PARKED_MAX_CHANGES, PARKED_REFRESH_MS,
@@ -514,7 +514,7 @@ export class TownCars {
     if (mode !== 'guest') { tr.abandon(v); return; }
     const r = this.rec;
     r.id = 0;
-    r.kind = KINDS.indexOf(v.spec.kind); r.paint = paintIndex(v);
+    const wk = wireKind(v.spec.kind, paintIndex(v)); r.kind = wk.kind; r.paint = wk.paint;
     r.x = v.x; r.y = v.y; r.z = v.z; r.yaw = v.h; r.speed = 0; r.steer = 0; r.pitch = v.pitch; r.roll = v.roll;
     r.flags = TrafficFlag.Driverless | (damageNibble(v.health, !!v.wreck) << TRAFFIC_DAMAGE_SHIFT);
     const token = this.tok = (this.tok + 1) & 0xff;
@@ -569,7 +569,7 @@ export class TownCars {
       const l = ha[k], r = this.remotes.get(l.id);
       if (r && r.vehicle && now - l.at < GHOST_MS) continue;
       ha.splice(k--, 1);
-      const kind = KINDS[l.car.kind], colors = SPECS[kind].colors;
+      const kind = fromWire(l.car.kind, l.car.paint) ?? 'sedan', colors = SPECS[kind].colors;
       const w = this.stand(kind, colors[l.car.paint] ?? colors[0], l.car.x, l.car.z, l.car.yaw, l.health, l.wreck);
       if (w) this.stats.stood++;
       if (r) { this.conn.send(encodeLeft(l.id, l.token, w)); this.stats.answerBytes += LEFT_BYTES; }

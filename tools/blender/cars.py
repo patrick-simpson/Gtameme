@@ -218,6 +218,21 @@ VEHICLES = {
         front={(0, 2): H_, (1, 2): H_, (2, 2): H_}, rear={(0, 2): T_, (1, 2): T_, (2, 2): 'lamp_brake'},
         seat=(0.085, 0.08, 0.075), exhausts=(), bumper_pm=['paint'] * 6 + ['trim'],
         crease_line=(1.5, -1.741), crease_y=(0.84, 1.06), crease_full=True, paint=(0.0905, 0.0955, 0.0902)),
+    # Port Calamity Fire Department Engine No. 9 (Dec 10): a modern American custom-cab pumper. A flat-faced tilt cab
+    # over the front axle with a four-door crew cab, a midship pump panel behind it, roll-up compartments down both
+    # sides, a hose bed and a ladder on top, dual rear wheels. 9.4 m long, 2.5 wide, 2.95 to the cab roof. Everything
+    # the engine has that a box van has not is in d_engine(). The side glass stops at the crew cab ('sg_end') and the
+    # back has none ('rear_glass'): the shell is one tall box like the van's, and the compartments lie on it.
+    'engine': dict(SEDAN, W=2.5, H=2.95, wb=5.2, track=2.06, R=0.52, tw=0.30, nose=4.15, tail=5.25, sill=0.58, arch_gap=0.08,
+        zs=3.3, n_front=9, n_rear=14, proj=(0.28, 0.06), cowl=3.75, header=3.60, b1=2.97, b2=2.88, mid=1.78, rhead=-4.98, deckf=-5.05,
+        hood_cowl=1.62, hood_nose=1.58, hood_crown=0.01, belt=1.72, deck=2.86, deck_tail=2.86, xr=(1.12, 1.14, 1.14),
+        roof=(2.95, 2.95, 2.93, 2.90), bow=(0.04, 0.03, -0.01, -0.01), rake=(0.03, 0.0),
+        bumper_top=(0.92, 0.82), bumper_bot=(0.55, 0.58), lift=(0.62, 0.66), ends=((1.0, 1.3), (0.95, 1.2)),
+        doors=[(3.75, 5), (2.97, 5), (2.88, 5), (1.78, 5)], pillars=[(2.97, 2.88)], cq=0, sg_end=1.78, rear_glass=False,
+        front={(0, 1): A_, (1, 1): H_, (2, 1): H_, (3, 1): G_, (4, 1): G_, (3, 2): G_, (4, 2): G_},
+        rear={(0, 1): T_, (0, 2): T_, (1, 1): T_, (1, 2): T_}, trunk=False, bench=False, rub=False, rr=0.55, spokes=10,
+        bumper_pm=CHROME, tuck=0.01, shd=0.06, mirror=2.0, handles=[], flap=False, aerial=False, mud=True, dual=True,
+        cab_end=1.80, cab_belt=1.66, seat_e=0.82, exhausts=(0.95,), plate_r_y=0.72, paint=(0.52, 0.018, 0.012)),
 }
 
 
@@ -363,7 +378,10 @@ def box(name, c, s, mat, tint=None, bevel=0.0, pitch=0.0, drop=None, flip=False,
     v, f = boxv(c, s, pitch)
     if drop is not None: f = [q for i, q in enumerate(f) if i != drop]
     bm = new_bm(v, f, mat=mat)
-    if bevel: bmesh.ops.bevel(bm, geom=bm.edges[:], offset=bevel, segments=segs, affect='EDGES', profile=0.5)
+    if bevel:
+        bmesh.ops.bevel(bm, geom=bm.edges[:], offset=bevel, segments=segs, affect='EDGES', profile=0.5)
+        # (The bevel's new faces come out with material 0, paint: put them back in the box's own material.)
+        for fc in bm.faces: fc.material_index = MI[mat]
     orient(bm, ('out', c), flip)
     return to_obj(bm, name, tint)
 
@@ -435,10 +453,10 @@ def ring(name, c, r0, r1, depth, axis, mat, tint=None, segs=16):
 
 # What is written on each one: the number plate, the maker's initial for the emblem, and the name on the tail.
 PLATES = {'sedan': '4MRL 207', 'hatch': 'PIP 3310', 'coupe': '7SND 451', 'muscle': 'BR8 LOUD', 'sports': 'C0R 9RS', 'pickup': 'DK 48112',
-          'van': 'BRD 6094', 'taxi': 'CAB 0117', 'tow': 'MULE 22', 'bus': 'HL 0007', 'cruiser': 'HP 1911', 'bolt': '6EV 2017', 'cmax': '5CM 2015'}
+          'van': 'BRD 6094', 'taxi': 'CAB 0117', 'tow': 'MULE 22', 'bus': 'HL 0007', 'cruiser': 'HP 1911', 'bolt': '6EV 2017', 'cmax': '5CM 2015', 'engine': 'PCFD 9'}
 BADGE = {'sedan': ('M', 'MARLIN'), 'hatch': ('P', 'PIP'), 'coupe': ('S', 'SANDPIPER'), 'muscle': ('B', 'BRAWLER'), 'sports': ('C', 'CORMORANT'),
          'pickup': ('D', 'DOCKHAND'), 'van': ('B', 'BREADBOX'), 'taxi': ('M', 'MARLIN'), 'tow': ('M', 'MULE'), 'bus': ('H', 'HARBOR LINE'),
-         'cruiser': ('M', 'INTERCEPTOR'), 'bolt': (None, 'BOLT EV'), 'cmax': (None, 'C-MAX')}
+         'cruiser': ('M', 'INTERCEPTOR'), 'bolt': (None, 'BOLT EV'), 'cmax': (None, 'C-MAX'), 'engine': (None, 'ENGINE 9')}
 
 
 # ── The body shell ───────────────────────────────────────────────────────────
@@ -670,7 +688,7 @@ class Car:
             # 'sweep_top': ahead of this station the head lamp also laps over the top of the wing, as far as the bonnet's edge.
             if sweep and k == 4 and z > s.g('sweep_top', 1e9): return s.g('sweep_mat', (H_, T_))[0]
             if k in (6, 7) and P['cowl'] > z > P['header']: return 'glass'
-            if k in rear_ks and P['rhead'] > z > P['deckf']: return 'glass'
+            if k in rear_ks and P['rhead'] > z > P['deckf'] and s.g('rear_glass', True): return 'glass'
             if k < 4 and white and white[0] > z > white[1]: return 'tmp_white'
             return 'paint'
         for j in range(NS - 1):
@@ -2168,8 +2186,189 @@ def d_cmax(s, lod):
     return out
 
 
+def _quad(name, pts, mat, tint, normal):
+    bm = new_bm(pts, [(0, 1, 2, 3)], mat=mat); orient(bm, ('dir', normal, 0)); return to_obj(bm, name, tint)
+
+
+def d_engine(s, lod):
+    """Engine No. 9's kit, laid on the tall box the shell makes: roll-up compartments down both sides, the pump panel
+    behind the crew cab, steps and grab rails, the reflective stripe and the door legend, the light bar and the
+    warning lamps, the hose bed and the ladder on top, the deck gun, the bumper's air horns and siren, the tailboard
+    and its chevrons. Brushed aluminium is 'rim' (metal, satin), polished parts 'chrome', lettering and stripes 'trim'
+    with a tint (they keep their colour: the paint is the instance's)."""
+    P = s.P; out = []; I = _I(out); hw = s.hw; roof = max(P['roof']); hi = s.hi; bv = 1 if hi else 0; sill = P['sill']
+    ALU = 0.66; BLK = 0.02; WHITE = (0.86, 0.86, 0.84); GOLD = (0.80, 0.52, 0.10); RED = (0.62, 0.02, 0.014)
+    Rr = s.Rc; zR, zF = s.zR, s.zF
+    za, zb = zR + Rr + 0.06, zR - Rr - 0.06            # the rear arch, with room round it
+    top = roof - 0.16                                   # compartments stop under the roof's edge
+    cab_back = P['mid']                                 # behind the crew door
+    pump = (cab_back - 0.04, 1.10)                      # the pump panel, both sides
+    comps = [(1.06, -0.42, sill + 0.05), (-0.46, za, sill + 0.05), (za - 0.04, zb + 0.04, P['R'] + Rr + 0.14), (zb, -4.93, sill + 0.05)]
+    ribs = 0.09
+    for sx in (1, -1):
+        xo = sx * hw
+        # Roll-up doors: a black frame stood into the body (it hides the belt's step), the satin shutter, its slats.
+        for z0, z1, y0 in comps:
+            zc = (z0 + z1) / 2; w = z0 - z1; h = top - y0; ym = (y0 + top) / 2
+            I('comp_frame', (sx * (hw - 0.03), ym, zc), (0.09, h + 0.05, w + 0.05), 'trim', BLK)
+            I('shutter', (sx * (hw + 0.02), ym, zc), (0.012, h - 0.02, w - 0.03), 'rim', ALU)
+            if hi:
+                n = int((h - 0.14) / ribs)
+                for i in range(n):
+                    I('slat', (sx * (hw + 0.028), y0 + 0.13 + (i + 0.5) * (h - 0.16) / n, zc), (0.006, 0.01, w - 0.05), 'rim', 0.8)
+                I('door_bar', (sx * (hw + 0.03), y0 + 0.06, zc), (0.024, 0.08, w - 0.03), 'chrome', 0.85, bevel=0.008 * bv)
+                I('door_handle', (sx * (hw + 0.045), y0 + 0.06, zc), (0.025, 0.035, 0.22), 'trim', BLK, bevel=0.006 * bv)
+            if not lod: I('rub_rail', (sx * (hw + 0.015), y0 - 0.025, zc), (0.05, 0.04, w + 0.05), 'chrome', 0.8, bevel=0.01 * bv)
+        # The rear arch: a polished fender trim round it.
+        if not lod:
+            v, f, _ = lathe([(0, Rr + 0.02), (0, Rr + 0.09)], 14, radians(-90), radians(90), (0, P['R'], zR))
+            v = [(xo + sx * 0.012, yy, zz) for x, yy, zz in v]
+            bm = new_bm(v, f, mat='chrome'); orient(bm, ('dir', (sx, 0, 0), 0)); out.append(to_obj(bm, 'fender', 0.85))
+        # The pump panel: brushed steel, two big gauges, a row of small ones, discharges with colour tags, the big
+        # intake with its hex cap, levers, and a work light over it.
+        z0, z1 = pump; zc = (z0 + z1) / 2; w = z0 - z1; y0, y1 = sill + 0.02, top
+        I('pump_frame', (sx * (hw - 0.03), (y0 + y1) / 2, zc), (0.09, y1 - y0 + 0.04, w + 0.04), 'trim', BLK)
+        I('pump_panel', (sx * (hw + 0.012), (y0 + y1) / 2, zc), (0.012, y1 - y0 - 0.02, w - 0.03), 'rim', 0.78)
+        xf = sx * (hw + 0.018); dep = 0.03 * sx
+        if hi:
+            for k, zz in enumerate((zc + 0.15, zc - 0.15)):
+                out.append(ring('gauge_bezel', (xf, 2.05, zz), 0.075, 0.095, dep * 1.2, 'x', 'chrome', 0.9, segs=20))
+                out.append(ring('gauge_face', (xf, 2.05, zz), 0, 0.076, dep * 0.5, 'x', 'trim', WHITE, segs=20))
+                I('needle', (xf + dep * 0.6, 2.05 + 0.02, zz - 0.02), (0.004, 0.06, 0.008), 'trim', RED, pitch=radians(35 + 50 * k))
+            for i in range(5):
+                zz = z0 - 0.09 - i * (w - 0.18) / 4
+                out.append(ring('small_bezel', (xf, 1.83, zz), 0.03, 0.04, dep, 'x', 'chrome', 0.9, segs=12))
+                out.append(ring('small_face', (xf, 1.83, zz), 0, 0.031, dep * 0.4, 'x', 'trim', WHITE, segs=12))
+            tags = [(0.62, 0.02, 0.01), (0.02, 0.1, 0.55), (0.8, 0.6, 0.02), (0.05, 0.4, 0.06)]
+            for i, tg in enumerate(tags):
+                zz = z0 - 0.1 - i * (w - 0.2) / 3
+                I('tag', (xf + 0.002 * sx, 1.6, zz), (0.006, 0.06, 0.11), 'trim', tg)
+                I('lever', (xf + dep * 2, 1.45, zz), (0.12, 0.018, 0.018), 'chrome', 0.9)
+                I('lever_knob', (xf + dep * 4.2, 1.45, zz), (0.03, 0.03, 0.03), 'trim', tg, bevel=0.01 * bv)
+                out.append(ring('discharge', (xf, 1.1, zz), 0, 0.055, dep * 3.2, 'x', 'chrome', 0.85, segs=12))
+                out.append(ring('discharge_cap', (xf + dep * 3.2, 1.1, zz), 0, 0.072, dep * 1.1, 'x', 'chrome', 0.9, segs=8))
+            out.append(ring('intake', (xf, 0.86, zc), 0, 0.11, dep * 4, 'x', 'chrome', 0.85, segs=16))
+            out.append(ring('intake_cap', (xf + dep * 4, 0.86, zc), 0, 0.16, dep * 1.6, 'x', 'chrome', 0.9, segs=6))
+            I('panel_light', (sx * (hw + 0.05), y1 - 0.06, zc), (0.06, 0.05, w * 0.6), 'lamp_rev', bevel=0.01)
+        elif not lod:
+            for zz in (zc + 0.15, zc - 0.15): out.append(ring('gauge', (xf, 2.05, zz), 0, 0.095, dep, 'x', 'trim', WHITE, segs=10))
+            out.append(ring('intake_cap', (xf, 0.86, zc), 0, 0.16, dep * 4, 'x', 'chrome', 0.9, segs=6))
+            I('pump_caps', (xf + dep, 1.1, zc), (0.06, 0.12, w * 0.8), 'chrome', 0.85)
+        else:
+            I('pump_caps', (xf + dep, 1.1, zc), (0.06, 0.12, w * 0.8), 'chrome', 0.85)
+        I('pump_step', (sx * (hw + 0.05), sill - 0.05, zc), (0.22, 0.04, w + 0.02), 'rim', 0.7)
+        if lod:
+            # The far level: the stripe and the lamps only.
+            I('stripe', (sx * (hw + 0.004), 1.235, (P['cowl'] + pump[1]) / 2), (0.006, 0.12, P['cowl'] - pump[1]), 'trim', WHITE)
+            continue
+        # Cab steps, ahead of the front wheel under the driver's door and behind it under the crew door, and long
+        # polished grab rails beside both doors.
+        for zs0, zs1 in ((P['cowl'] - 0.05, zF + Rr + 0.05), (zF - Rr - 0.03, cab_back + 0.02)):
+            zz = (zs0 + zs1) / 2; ww = max(0.1, zs0 - zs1)
+            I('cab_step', (sx * (hw - 0.02), 0.42, zz), (0.26, 0.035, ww), 'rim', 0.72, bevel=0.006 * bv)
+        for zz in (P['cowl'] - 0.08, 2.97 - 0.06, 2.88 + 0.05, cab_back + 0.06):
+            I('grab', (sx * (hw + 0.045), 1.45, zz), (0.025, 0.85, 0.025), 'chrome', 0.9)
+            for yy in (1.04, 1.86): I('grab_post', (sx * (hw + 0.02), yy, zz), (0.05, 0.02, 0.02), 'chrome', 0.9)
+        # The reflective stripe: a white band round the cab, a gold pinstripe over it, and a white line along the
+        # body under the compartments.
+        z0_, z1_, y_ = P['cowl'] + 0.05, pump[1] + 0.01, 1.235; zz = (z0_ + z1_) / 2
+        I('stripe', (sx * (hw + 0.004), y_, zz), (0.006, 0.12, z0_ - z1_), 'trim', WHITE)
+        I('pin', (sx * (hw + 0.004), y_ + 0.1, zz), (0.006, 0.022, z0_ - z1_), 'trim', GOLD)
+        for z0_, z1_ in ((1.06, za), (zb, -4.93)):
+            I('stripe_lo', (sx * (hw + 0.006), sill + 0.0, (z0_ + z1_) / 2), (0.008, 0.07, z0_ - z1_), 'trim', WHITE)
+        # Mirrors on long arms, a scene light and warning lamps on each side.
+        zm = lerp(P['cowl'], P['header'], 0.25)
+        I('mirror_stay', (sx * (hw + 0.09), P['belt'] + 0.48, zm + 0.03), (0.22, 0.026, 0.026), 'chrome', 0.6)
+        I('mirror_drop', (sx * (hw + 0.19), P['belt'] + 0.36, zm + 0.03), (0.026, 0.26, 0.026), 'chrome', 0.6)
+        I('side_warn', (sx * (hw + 0.012), 2.55, cab_back + 0.12), (0.025, 0.09, 0.2), 'lamp_tail', RED, bevel=0.01 * bv)
+        I('side_warn_r', (sx * (hw + 0.012), 2.62, -4.9), (0.025, 0.1, 0.18), 'lamp_tail', RED, bevel=0.01 * bv)
+        I('side_warn_m', (sx * (hw + 0.03), sill + 0.11, zR + Rr + 0.18), (0.025, 0.06, 0.16), 'lamp_ind', bevel=0.01 * bv)
+        I('scene_light', (sx * (hw + 0.012), top + 0.06, -2.2), (0.03, 0.08, 0.32), 'lamp_rev', bevel=0.01 * bv)
+        # Writing on the cab doors (showroom level only): who it is, and the department's motto.
+        if hi:
+            zt = (P['cowl'] + 2.97) / 2 - 0.02; zc2 = (2.88 + cab_back) / 2
+            for body, yy, zz, ht, tint in (('PORT CALAMITY', 1.58, zt, 0.085, GOLD), ('FIRE DEPT.', 1.44, zt, 0.12, GOLD),
+                                           ('ENGINE 9', 1.55, zc2, 0.11, WHITE), ('WE TRIED', 1.42, zc2, 0.075, GOLD)):
+                out.append(text('legend', body, (sx * (hw + 0.009), yy, zz), (0, 0, -sx), (0, 1, 0), ht, 'trim', tint, squeeze=0.9))
+            out.append(ring('badge_rim', (sx * (hw + 0.004), 0.98, zt), 0.1, 0.12, sx * 0.008, 'x', 'trim', GOLD, segs=20))
+            out.append(ring('badge', (sx * (hw + 0.004), 0.98, zt), 0, 0.101, sx * 0.006, 'x', 'trim', RED, segs=20))
+    # The front: a painted visor over the screen with the engine's number, the light bar on the roof, warning lamps
+    # in the face, air horns and the siren speaker on the bumper.
+    zn = s.face[1][2]; T = P['bumper_top'][0]; zbump = P['nose'] - 0.1
+    I('visor', (0, roof - 0.1, P['header'] + 0.04), (2 * P['xr'][0] - 0.02, 0.2, 0.16), 'paint', bevel=0.02 * bv)
+    I('bar_base', (0, roof + 0.03, P['header'] - 0.32), (1.9, 0.05, 0.34), 'trim', BLK)
+    for i in range(6):
+        x = (i - 2.5) * 0.31; red = i not in (2, 3)
+        I('bar_lens', (x, roof + 0.115, P['header'] - 0.32), (0.29, 0.12, 0.3), 'lamp_tail' if red else 'lamp_head',
+          RED if red else (0.9, 0.92, 0.95), bevel=0.02 * bv)
+    I('bar_cap', (0, roof + 0.18, P['header'] - 0.32), (1.88, 0.016, 0.3), 'trim', BLK)
+    for sx in (1, -1):
+        I('face_warn', (sx * 0.95, 1.42, zn + 0.01), (0.26, 0.11, 0.03), 'lamp_tail', RED, bevel=0.01 * bv)
+        I('roof_warn', (sx * (hw - 0.12), roof - 0.07, P['header'] + 0.13), (0.16, 0.1, 0.03), 'lamp_tail', RED, bevel=0.01 * bv)
+        if not lod:
+            for k, ln in enumerate((0.42, 0.3)):
+                v, f, _ = lathe([(0, 0.025), (ln, 0.032), (ln + 0.01, 0.06), (ln + 0.01, 0.0)], 10)
+                c = (sx * (0.55 + 0.1 * k), T + 0.06, zbump - 0.3)
+                v = [(c[0] + yy, c[1] + zz, c[2] + x) for x, yy, zz in v]
+                bm = new_bm(v, f, mat='chrome'); orient(bm, ('out', (c[0], c[1], c[2] + ln / 2))); out.append(to_obj(bm, 'air_horn', 0.9))
+    I('siren', (0, T - 0.1, zbump + 0.02), (0.36, 0.2, 0.1), 'gloss', 0.03, bevel=0.02 * bv)
+    if not lod:
+        for i in range(5): I('siren_slot', (0, T - 0.18 + i * 0.04, zbump + 0.072), (0.3, 0.012, 0.006), 'trim', 0.15)
+        I('bumper_well', (0, T + 0.01, zbump - 0.08), (1.4, 0.03, 0.34), 'rim', 0.7)
+        if hi:
+            out.append(text('number', 'ENGINE 9', (0, roof - 0.1, P['header'] + 0.125), (1, 0, 0), (0, 1, 0), 0.12, 'trim', WHITE, squeeze=0.95))
+            out.append(text('maker', 'PORT CALAMITY F.D.', (0, 1.42, zn + 0.03), (1, 0, 0), (0, 1, 0), 0.06, 'chrome', 0.9, squeeze=0.9))
+    # On top: a deck gun behind the cab, the hose bed (folded canvas between rails) and the ladder over it.
+    zg = cab_back - 0.35
+    I('gun_base', (0, roof + 0.05, zg), (0.3, 0.1, 0.3), 'trim', BLK, bevel=0.02 * bv)
+    I('gun_riser', (0, roof + 0.3, zg), (0.11, 0.45, 0.11), 'rim', 0.8)
+    I('gun_barrel', (0, roof + 0.62, zg + 0.22), (0.09, 0.09, 0.62), 'chrome', 0.9, pitch=radians(-18))
+    I('gun_tip', (0, roof + 0.74, zg + 0.55), (0.13, 0.13, 0.12), 'chrome', 0.9, pitch=radians(-18), bevel=0.02 * bv)
+    hb0, hb1 = -0.6, -4.95
+    if not lod: I('bed_floor', (0, roof + 0.012, (hb0 + hb1) / 2), (2 * hw - 0.2, 0.024, hb0 - hb1), 'rim', 0.55)
+    for sx in (1, -1):
+        I('bed_rail', (sx * (hw - 0.08), roof + 0.17, (hb0 + hb1) / 2), (0.05, 0.3, hb0 - hb1), 'rim', 0.7, bevel=0.01 * bv)
+    hose = (0.55, 0.42, 0.22)
+    nf = 18 if hi else 9
+    for lane, x in enumerate((-0.6, 0.0, 0.6)):
+        tint = hose if lane != 1 else (0.6, 0.6, 0.55)
+        I('hose_load', (x, roof + 0.2, (hb0 + hb1) / 2 - 0.15), (0.56, 0.34, hb0 - hb1 - 0.4), 'seat', tint, bevel=0.03 * bv)
+        if not lod:
+            for i in range(nf):
+                z = hb1 + 0.3 + i * (hb0 - hb1 - 0.6) / (nf - 1)
+                I('hose_fold', (x, roof + 0.37, z), (0.54, 0.035, 0.05), 'seat', tuple(c * 0.75 for c in tint))
+    # The ladder: two rails and rungs on brackets, over the left of the hose bed.
+    lx, ly, l0, l1 = 0.62, roof + 0.62, 1.2, -4.85
+    for q in (-0.22, 0.22):
+        I('ladder_rail', (lx + q, ly, (l0 + l1) / 2), (0.05, 0.1, l0 - l1), 'rim', 0.85)
+    nr = int((l0 - l1) / (0.6 if lod else 0.3))
+    for i in range(nr + 1):
+        I('rung', (lx, ly, l1 + 0.1 + i * (l0 - l1 - 0.2) / nr), (0.44, 0.03, 0.03), 'rim', 0.85)
+    for z in (() if lod else (0.9, -1.6, -4.4)):
+        I('ladder_post', (lx, (roof + ly) / 2, z), (0.06, ly - roof, 0.06), 'trim', BLK)
+        I('ladder_saddle', (lx, ly - 0.07, z), (0.56, 0.04, 0.08), 'trim', BLK)
+    # The back: the tailboard step, a roll-up door, chevrons, beacons on the top corners.
+    zt_ = s.face[-1][2]
+    I('tailboard', (0, P['bumper_bot'][1] + 0.02, zt_ - 0.22), (2 * hw - 0.1, 0.06, 0.42), 'rim', 0.7, bevel=0.01 * bv)
+    I('rear_door', (0, (1.32 + top) / 2, zt_ - 0.012), (1.5, top - 1.32, 0.02), 'rim', ALU)
+    if hi:
+        for i in range(int((top - 1.32) / ribs)):
+            I('slat', (0, 1.4 + i * ribs, zt_ - 0.026), (1.46, 0.01, 0.006), 'rim', 0.8)
+    for sx in (1, -1):
+        I('beacon', (sx * (hw - 0.18), roof + 0.09, -(P['tail'] - 0.35)), (0.16, 0.16, 0.16), 'lamp_tail', RED, bevel=0.03 * bv)
+        I('beacon_amber', (sx * (hw - 0.18), roof - 0.4, zt_ - 0.02), (0.16, 0.12, 0.03), 'lamp_ind', bevel=0.01 * bv)
+        # Chevrons: red and yellow stripes leaning toward the middle across the lower rear panel on each side.
+        if not lod:
+            x0, x1, ya, yb = sx * 0.85, sx * (hw - 0.04), 0.72, 1.12; n = 6
+            for i in range(n):
+                xa = lerp(x0, x1, i / n); xb = lerp(x0, x1, (i + 1) / n); d = 0.18 * sx
+                pts = [(xa, ya, zt_ - 0.006), (xb, ya, zt_ - 0.006), (xb - d, yb, zt_ - 0.006), (xa - d, yb, zt_ - 0.006)]
+                out.append(_quad('chevron', pts, 'trim', RED if i % 2 else (0.85, 0.65, 0.04), (0, 0, -1)))
+    return out
+
+
 DETAIL = {'cmax': d_cmax, 'bolt': d_bolt, 'hatch': d_hatch, 'coupe': d_coupe, 'muscle': d_muscle, 'sports': d_sports, 'pickup': d_pickup, 'van': d_van,
-          'taxi': d_taxi, 'cruiser': d_cruiser, 'tow': d_tow, 'bus': d_bus}
+          'taxi': d_taxi, 'cruiser': d_cruiser, 'tow': d_tow, 'bus': d_bus, 'engine': d_engine}
 
 
 # ── Preview stills ───────────────────────────────────────────────────────────

@@ -943,6 +943,27 @@ function build(kind: VehicleKind): VehicleModel {
       for (const x of [0.5, -0.5]) c.beam(T(), [x - 0.3, 1.5, zd + 0.11], [x + 0.3, 1.52, zd + 0.11], 0.025, 0.02, SEAM);
       break;
     }
+    case 'engine': {
+      // Engine No. 9 before its file arrives (tools/blender/cars.py has the real one): the bus's box with glass on the
+      // crew cab only, aluminium compartments down the sides, a white stripe and the light bar.
+      const roof = H - 0.05;
+      const cab: Cab = { z0: zF - 2.45, zr0: zF - 2.35, zr1: zF - 0.3, z1: zF - 0.08, roof, pillars: [zF - 1.2], mTop: 0.12, mBot: 0.1 };
+      c = new Car(s, cfg({
+        top: [[-zF, 1.62], [zF, 1.62]],
+        bot: [[-zF, 0.7], [-zF + 0.5, 0.58], [zF - 0.5, 0.58], [zF, 0.66]], cab, dual: true,
+        gap: 0.09, tumble: 0.06, taperF: 0.05, taperR: 0.02, corner: 0.3, cabIn: 0.02, flare: 0.02, crown: 0.01, bump: 0.08,
+      }));
+      c.body(); c.cabin();
+      dress(c, { by: [0.6, 0.9], chrome: true, seams: [zF - 1.25, zF - 2.4], lamp: [0.3, 0.2], grille: 0.5, tailLamp: [0.2, 0.3], wipers: false });
+      c.both(() => c.sideStrip(T(), -zF + 0.3, zF - 2.6, 0.7, 2.7, STEEL, 0.02));
+      c.both(() => c.sideStrip(T(), zF - 2.5, zF - 0.1, 1.18, 1.3, BONE, 0.012));
+      c.box(T(), [0, roof + 0.02, zF - 0.6], [1.9, 0.05, 0.34], RUBBER);
+      c.both(() => c.box(T(), [0.6, roof + 0.1, zF - 0.6], [0.6, 0.12, 0.3], rgb(0xc01010)));
+      c.box(T(), [0, roof + 0.1, zF - 0.6], [0.6, 0.12, 0.3], BONE);
+      c.beacon = new THREE.Vector3(0, roof + 0.1, zF - 0.6);
+      c.both(() => c.box(T(), [0.62, roof + 0.62, -1.8], [0.06, 0.1, 6.0], STEEL));
+      break;
+    }
   }
 
   const t2 = s.track / 2, R = s.wheelR;
