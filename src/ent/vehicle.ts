@@ -313,7 +313,8 @@ class Car implements Vehicle {
   constructor(readonly id: number, readonly spec: VehicleSpec, readonly batch: KindBatch) {
     // Most cars are clean enough; a few have not seen a hose this year.
     const h = Math.abs(Math.sin(id * 127.1 + 311.7) * 43758.5453) % 1;
-    this.dirt = h * h * (spec.kind === 'bolt' ? 0.3 : 0.9);
+    // Nobody's is spotless: every car carries a little road film along its sills.
+    this.dirt = spec.kind === 'bolt' ? 0.05 + h * h * 0.3 : 0.1 + h * h * 0.85;
     this.hl = spec.length / 2;
     this.hw = spec.width / 2;
     this.rad = Math.hypot(this.hl, this.hw);
@@ -516,13 +517,44 @@ const LACQUER_SUN = chunk('lights_physical_pars_fragment', 'vec3 BRDF_GGX_Clearc
  */
 const LACQUER_STREET = chunk('lights_fragment_maps', 'USE_CLEARCOAT', 'clearcoatRadiance += getIBLRadiance( geometryViewDir, geometryClearcoatNormal, material.clearcoatRoughness );', `{
       vec3 ccR = inverseTransformDirection( reflect( - geometryViewDir, geometryClearcoatNormal ), viewMatrix );
-      vec3 ccE = getIBLRadiance( geometryViewDir, geometryClearcoatNormal, max( material.clearcoatRoughness, 0.15 ) );
+      vec3 ccE = getIBLRadiance( geometryViewDir, geometryClearcoatNormal, max( material.clearcoatRoughness, 0.04 ) );
       float ccGnd = 1.0 - smoothstep( -0.07, 0.03, ccR.y );
-      float ccSat = mix( 0.15, 0.55, smoothstep( 0.1, 0.7, ccR.y ) ) - 0.05 * ccGnd;
+      float ccSat = mix( 0.45, 0.8, smoothstep( 0.1, 0.7, ccR.y ) ) - 0.15 * ccGnd;
       ccE = mix( vec3( dot( ccE, vec3( 0.2126, 0.7152, 0.0722 ) ) ), ccE, ccSat );
-      ccE *= ( 1.0 - 0.6 * ccGnd ) * ( 1.0 + 0.9 * ( 1.0 - ccGnd ) * ( 1.0 - smoothstep( 0.0, 0.35, ccR.y ) ) );
+      ccE *= ( 1.0 - 0.4 * ccGnd ) * ( 1.0 + 0.9 * ( 1.0 - ccGnd ) * ( 1.0 - smoothstep( 0.0, 0.35, ccR.y ) ) );
       clearcoatRadiance += ccE * mix( 1.25, 0.9, sPale );
     }`);
+
+/** The dust and road grime (sheen's `dirt`): sDirt, 0 to 1, and the colour it leaves. */
+const GRIME = `
+float sDirt = min( 1.0, vDirt * ( 0.75 + 2.2 * ( 1.0 - sAo ) ) );
+float gLow = 1.0 - smoothstep( 0.18, 0.62, vChP.y );
+float gStreak = chN( vec3( vChP.x * 3.0, vChP.y * 1.3, vChP.z * 9.0 ) ) * 0.5 + 0.5;
+sDirt = min( 1.0, sDirt * ( 0.65 + 0.7 * gStreak ) * ( 1.0 + 0.6 * gLow ) );
+diffuseColor.rgb = mix( diffuseColor.rgb, mix( vec3( 0.3, 0.26, 0.2 ), vec3( 0.13, 0.12, 0.105 ), gLow ), sDirt * 0.6 );`;
+/** Value noise for the grime and the burnt-out paint (object space, meters). */
+const CHAR_NOISE = `
+float chH(vec3 p) { p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
+float chN(vec3 x) {
+  vec3 i = floor(x), f = fract(x); f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(mix(chH(i), chH(i + vec3(1, 0, 0)), f.x), mix(chH(i + vec3(0, 1, 0)), chH(i + vec3(1, 1, 0)), f.x), f.y),
+             mix(mix(chH(i + vec3(0, 0, 1)), chH(i + vec3(1, 0, 1)), f.x), mix(chH(i + vec3(0, 1, 1)), chH(i + vec3(1, 1, 1)), f.x), f.y), f.z) * 2.0 - 1.0;
+}
+`;
+/**
+ * A burnt-out car (aDirt's finish 3, weapons.ts charCar): lacquer and paint are gone. Soot black low down and in the
+ * folds; higher up, where the fire stood longest (roof, bonnet, the tops of the wings), steel baked rust-orange and
+ * dusted with grey ash. Matte all over: the coat and the painted-on sheen are switched off (sChar).
+ */
+const CHAR_PAINT = `
+float sChar = step( 2.5, vFin );
+if ( sChar > 0.5 ) {
+  float cn1 = chN( vChP * 1.6 ), cn2 = chN( vChP * 5.5 + 7.1 );
+  float heat = smoothstep( 0.1, 0.8, cn1 + 0.55 * ( vChP.y - 1.05 ) );
+  vec3 cc = mix( vec3( 0.013, 0.012, 0.011 ), vec3( 0.19, 0.07, 0.024 ), heat * 0.8 );
+  cc = mix( cc, vec3( 0.12, 0.115, 0.11 ), smoothstep( 0.7, 1.0, cn2 * 0.5 + 0.5 ) * 0.35 );
+  diffuseColor.rgb = cc * ( 0.9 + 0.12 * chN( vChP * 9.0 ) ) * ( 0.45 + 0.55 * sAo );
+}`;
 
 /**
  * A sheen that does not wait for the reflection map: sky colour added at
@@ -537,8 +569,8 @@ function sheen(mat: THREE.MeshStandardMaterial, sky: { value: THREE.Color }, key
     if (grad > 0) vs = 'attribute float aSky;\nvarying float vSky;\n' + vs.replace('#include <begin_vertex>', '#include <begin_vertex>\nvSky = aSky;');
     // Dust: a per-car amount (aDirt), thin over the whole body and thick along the sills where the road throws it.
     // It dulls the colour toward road dust, roughens the base and takes the lacquer's shine away with it.
-    // (aDirt also carries a player's paint finish, two per step: 0 as the colour says, 1 solid, 2 metallic. game/looks.ts.)
-    if (dirt) vs = 'attribute float aDirt;\nvarying float vDirt;\nvarying float vFin;\n' + vs.replace('#include <begin_vertex>', '#include <begin_vertex>\nvFin = floor(aDirt * 0.5);\nvDirt = (aDirt - 2.0 * vFin) * (0.2 + 0.8 * (1.0 - smoothstep(0.25, 1.0, position.y)));');
+    // (aDirt also carries a player's paint finish, two per step: 0 as the colour says, 1 solid, 2 metallic (game/looks.ts), 3 burnt out (CHAR_PAINT).)
+    if (dirt) vs = 'attribute float aDirt;\nvarying float vDirt;\nvarying float vFin;\nvarying vec3 vChP;\n' + vs.replace('#include <begin_vertex>', '#include <begin_vertex>\nvFin = floor(aDirt * 0.5);\nvDirt = (aDirt - 2.0 * vFin) * (0.2 + 0.8 * (1.0 - smoothstep(0.25, 1.0, position.y)));\nvChP = position;');
     if (flake) vs = 'varying vec3 vObj;\n' + vs.replace('#include <begin_vertex>', '#include <begin_vertex>\nvObj = position;');
     // Baked occlusion (the textured levels): it darkens the colour the way the vertex bake did, softened on paint,
     // and three.js takes it out of the ambient light and the reflections besides.
@@ -550,7 +582,8 @@ function sheen(mat: THREE.MeshStandardMaterial, sky: { value: THREE.Color }, key
         float sAo = 1.0;
       #endif`;
     // With that map the dust also knows where it settles: in the shut-lines and under the handles.
-    if (dirt) colour += '\nfloat sDirt = min(1.0, vDirt * (0.75 + 2.2 * (1.0 - sAo)));\ndiffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.3, 0.26, 0.2), sDirt * 0.55);';
+    // Low down it is road grime, darker and streaked where the wheels throw it up; higher up, pale dust.
+    if (dirt) colour += GRIME + CHAR_PAINT;
     if (lacquer) {
       // Which paints are metallic is read off the colour: whites and creams are solid, and so is taxi yellow;
       // everything else has aluminium flake in it. A solid colour is a dielectric under its lacquer, a metallic
@@ -558,7 +591,7 @@ function sheen(mat: THREE.MeshStandardMaterial, sky: { value: THREE.Color }, key
       colour += `
       float sLo = min( vColor.r, min( vColor.g, vColor.b ) );
       float sMet = 1.0 - max( smoothstep( 0.6, 0.78, sLo ), step( 0.4, vColor.r ) * step( vColor.b, 0.07 ) * step( 0.1, vColor.g ) );${dirt ? `
-      if ( vFin > 0.5 ) sMet = vFin > 1.5 ? 1.0 : 0.0;` : ''}`;
+      if ( vFin > 0.5 ) sMet = vFin > 1.5 && vFin < 2.5 ? 1.0 : 0.0;` : ''}`;
       fs = fs
         .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = roughness * mix( 1.5, 1.0, sMet );')
         .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = metalness * mix( 0.1, 1.0, sMet );')
@@ -588,19 +621,26 @@ function sheen(mat: THREE.MeshStandardMaterial, sky: { value: THREE.Color }, key
         material.roughness = mix(material.roughness, 0.95, sDirt * 0.8);
         #ifdef USE_CLEARCOAT
           material.clearcoat *= 1.0 - sDirt * 0.85;
-        #endif`);
+        #endif
+        if ( sChar > 0.5 ) {
+          material.roughness = 0.92;
+          material.specularColor *= 0.5;
+          #ifdef USE_CLEARCOAT
+            material.clearcoat = 0.0;
+          #endif
+        }`);
     }
     sh.vertexShader = vs;
-    sh.fragmentShader = 'uniform vec3 uSky;\n' + (grad > 0 ? 'varying float vSky;\n' : '') + (dirt ? 'varying float vDirt;\nvarying float vFin;\n' : '') + (flake ? 'varying vec3 vObj;\n' : '') + fs.replace('#include <opaque_fragment>', `{
+    sh.fragmentShader = 'uniform vec3 uSky;\n' + (grad > 0 ? 'varying float vSky;\n' : '') + (dirt ? 'varying float vDirt;\nvarying float vFin;\nvarying vec3 vChP;\n' + CHAR_NOISE : '') + (flake ? 'varying vec3 vObj;\n' : '') + fs.replace('#include <opaque_fragment>', `{
       float sF = 1.0 - abs(dot(normalize(normal), normalize(vViewPosition)));
       float sUp = max(inverseTransformDirection(normal, viewMatrix).y, 0.0);
-      outgoingLight += uSky * (0.3 + 0.7 * sAo) * (${base.toFixed(3)} + ${fres.toFixed(3)} * sF * sF * sF + ${up.toFixed(3)} * sUp${grad > 0 ? ` + ${grad.toFixed(3)} * vSky * vSky` : ''});
+      outgoingLight += uSky * (0.3 + 0.7 * sAo) * (${base.toFixed(3)} + ${fres.toFixed(3)} * sF * sF * sF + ${up.toFixed(3)} * sUp${grad > 0 ? ` + ${grad.toFixed(3)} * vSky * vSky` : ''})${dirt ? ' * (1.0 - sChar)' : ''};
       ${gloss > 0 ? `
       // What makes lacquer read as lacquer is a hard edge in its reflection. The environment map is a soft sky, so
       // the horizon is drawn in here: bright just above the line, cut off sharply below it.
       vec3 sR = inverseTransformDirection(reflect(-normalize(vViewPosition), normalize(normal)), viewMatrix);
       float sH = smoothstep(${soft ? '-0.12, 0.03' : '-0.035, 0.0'}, sR.y) * (1.0 - smoothstep(0.0, 0.42, sR.y));
-      outgoingLight += uSky * sH * sAo * ${gloss.toFixed(3)} * (0.22 + 1.6 * sF * sF)${dirt ? ' * (1.0 - sDirt * 0.85)' : ''};` : ''}
+      outgoingLight += uSky * sH * sAo * ${gloss.toFixed(3)} * (0.22 + 1.6 * sF * sF)${dirt ? ' * (1.0 - sDirt * 0.85) * (1.0 - sChar)' : ''};` : ''}
       ${pane ? `
       // Glass by Fresnel: four percent of what is in front of it comes back when you look through it squarely,
       // nearly all of it at a glancing angle, and what is reflected is not let through. The reflection itself must
@@ -2013,10 +2053,10 @@ export class Vehicles implements VehiclesApi {
    */
   private coat(maps: CarMaps | null, flake: boolean): THREE.MeshPhysicalMaterial {
     const local = !!this.envRT;
-    const m = new THREE.MeshPhysicalMaterial({ vertexColors: true, metalness: local ? 0.35 : 0.55, roughness: local ? 0.5 : 0.4, clearcoat: 1, clearcoatRoughness: local ? 0.09 : 0.025, envMapIntensity: 1.7 });
+    const m = new THREE.MeshPhysicalMaterial({ vertexColors: true, metalness: local ? 0.35 : 0.55, roughness: local ? 0.5 : 0.4, clearcoat: 1, clearcoatRoughness: local ? 0.04 : 0.025, envMapIntensity: 1.7 });
     if (maps) { m.aoMap = maps.ao; m.aoMapIntensity = 0.6; }
     // Flake is worked out per pixel and shows only within a few meters, so only the showroom level pays for it.
-    if (local) sheen(m, this.sky, flake ? 'coatf' : 'coat', 0, 0.06, 0.02, 0, 0.1, false, true, true, flake, true);
+    if (local) sheen(m, this.sky, flake ? 'coatf' : 'coat', 0, 0.06, 0.02, 0, 0.03, false, true, true, flake, true);
     else sheen(m, this.sky, flake ? 'coatf' : 'coat', 0, 0.3 * this.sheenK, 0.1 * this.sheenK, 0, 0.55, false, true, true, flake);
     return this.mirror(m, 1.6);
   }
@@ -2333,7 +2373,7 @@ export class Vehicles implements VehiclesApi {
       _qs.setFromAxisAngle(X_AXIS, (front ? c.spinF : c.spinR) * (left ? 1 : -1));
       _q.copy(_qg).multiply(_qw).multiply(_qs);
       // A burst tyre sits on its rim: the wheel shrinks and drops toward the road.
-      const flat = c.dmg !== null && (c.dmg.tyres & (1 << ((front ? 0 : 2) + (left ? 0 : 1)))) !== 0;
+      const flat = c.wreck || c.dmg !== null && (c.dmg.tyres & (1 << ((front ? 0 : 2) + (left ? 0 : 1)))) !== 0;
       const gone = wo !== 0 && wo === 1 << ((front ? 0 : 2) + (left ? 0 : 1));
       if (flat) { _s.y = _s.z = sp.wheelR * 0.86; _p.y -= sp.wheelR * 0.12; }
       if (gone) _s.set(0.0001, 0.0001, 0.0001);
@@ -2407,9 +2447,9 @@ export class Vehicles implements VehiclesApi {
       if (put3(s.cols, i * 3, c.cr, c.cg, c.cb)) dirty |= D_COL;
       // (The paint finish rides on the dust number, two per step: the paint shader takes it apart again.)
       // A battered car is a grubby one too: on the far level and phones that darkening is all the damage there is.
-      if (put1(s.dirt, i, (c.wreck ? 0.7 : c.dmg ? Math.min(0.97, c.dirt + 0.6 * c.dmg.wear()) : c.dirt) + 2 * (c.wreck ? 0 : c.finish))) dirty |= D_DIRT;
+      if (put1(s.dirt, i, (c.wreck ? 0.7 : c.dmg ? Math.min(0.97, c.dirt + 0.6 * c.dmg.wear()) : c.dirt) + 2 * (c.wreck ? 3 : c.finish))) dirty |= D_DIRT;
       if (s.dmg && s.dmh) {
-        shaderValues(c.lod < 2 ? c.dmg : null, c.hl, c.hw, _dmgV, 0);
+        shaderValues(c.lod < 2 ? c.dmg : null, c.hl, c.hw, _dmgV, 0, c.wreck && c.lod < 2);
         const a = put4(s.dmg, i * 4, _dmgV[0], _dmgV[1], _dmgV[2], _dmgV[3]);
         if (put4(s.dmh, i * 4, _dmgV[4], _dmgV[5], _dmgV[6], _dmgV[7]) || a) dirty |= D_DMG;
       }
@@ -2431,7 +2471,9 @@ export class Vehicles implements VehiclesApi {
         if (put(s.wmats, s.nw * 16, c.wmat, c.wmat.length)) dirty |= D_WHEEL;
         if (c.rims !== c.rimShown) { _col.setHex(RIM_TINT[c.rims] ?? 0xffffff); c.rr = _col.r; c.rg = _col.g; c.rb = _col.b; c.rimShown = c.rims; }
         const nw = c.wmat.length / 16;
-        for (let w = 0; w < nw; w++) if (put3(s.wcols, (s.nw + w) * 3, c.rr, c.rg, c.rb)) dirty |= D_RIM;
+        // A burnt-out car stands on scorched rims, its tyres gone.
+        const rk = c.wreck ? 0.22 : 1;
+        for (let w = 0; w < nw; w++) if (put3(s.wcols, (s.nw + w) * 3, c.rr * rk, c.rg * rk, c.rb * rk)) dirty |= D_RIM;
         s.nw += nw;
       }
       s.dirty = dirty;

@@ -43,6 +43,8 @@ export const DROP_DOOR_L = 4, DROP_DOOR_R = 8, DROP_HOOD = 16, DROP_WHEEL = 32;
 export const DAMAGE_BYTES = 8;
 /** aDmh.w carries this plus the scrapes, so a stale generic attribute (a mesh without the buffer) never reads as damage. */
 const TAG = 4096;
+/** Added to aDmh.w for a burnt-out car (the scrapes use the low 8 bits). */
+const BURNT = 512;
 
 export class CarDamage {
   /** Crumple per zone, 0 (straight) to 1 (folded up). */
@@ -187,11 +189,15 @@ export function scrape(d: CarDamage, left: boolean, amount: number): void {
 }
 
 /** The per-instance numbers: aDmg (zones) then aDmh (half length, half width, bits, tag + scrapes). Zero for a clean car. */
-export function shaderValues(d: CarDamage | null, hl: number, hw: number, out: Float32Array, o: number): void {
-  if (!d) { out.fill(0, o, o + 8); return; }
-  out[o] = d.z[0]; out[o + 1] = d.z[1]; out[o + 2] = d.z[2]; out[o + 3] = d.z[3];
-  out[o + 4] = hl; out[o + 5] = hw; out[o + 6] = d.bits();
-  out[o + 7] = TAG + Math.round(d.scrL * 15) * 16 + Math.round(d.scrR * 15);
+export function shaderValues(d: CarDamage | null, hl: number, hw: number, out: Float32Array, o: number, burnt = false): void {
+  if (!d && !burnt) { out.fill(0, o, o + 8); return; }
+  // Burnt out (weapons.ts charCar): drawn with every pane gone and every lamp dead whatever the car's own damage says.
+  // A picture only: CarDamage, pack() and the wire are untouched.
+  const z = d ? d.z : null;
+  out[o] = z ? z[0] : 0; out[o + 1] = z ? z[1] : 0; out[o + 2] = z ? z[2] : 0; out[o + 3] = z ? z[3] : 0;
+  out[o + 4] = hl; out[o + 5] = hw;
+  out[o + 6] = burnt ? (d ? d.bits() - d.glass - d.lamps * 256 : 0) + 170 + 15 * 256 : d!.bits();
+  out[o + 7] = TAG + (burnt ? BURNT : 0) + (d ? Math.round(d.scrL * 15) * 16 + Math.round(d.scrR * 15) : 0);
 }
 
 // ── The wire ─────────────────────────────────────────────────────────────────
@@ -257,9 +263,10 @@ float dmgN(vec3 x) {
 
 // Local frame: +z forward, +x the car's left, y up from the road.
 const VERT = /* glsl */ `
-vDmgP = vec4(position, 0.0); vDmgS = vec4(0.0); vDmgN = objectNormal; vDmgQ = vec2(0.0);
+vDmgP = vec4(position, 0.0); vDmgS = vec4(0.0); vDmgN = objectNormal; vDmgQ = vec2(0.0); vDmgB = vec2(0.0);
 if (aDmh.w > 4000.0 && aDmh.w < 5000.0) {
   float hl = aDmh.x, hw = aDmh.y, bits = aDmh.z, scr = aDmh.w - 4096.0;
+  if (scr > 511.5) { vDmgB.x = 1.0; scr -= 512.0; }
   vDmgQ = vec2(mod(floor(bits / 65536.0), 8.0), hl);
   vec3 p = position;
   float u = clamp(p.z / hl, -1.2, 1.2), s = clamp(p.x / hw, -1.2, 1.2);
@@ -291,7 +298,7 @@ if (aDmh.w > 4000.0 && aDmh.w < 5000.0) {
   float bst = u > 0.0 ? mod(floor(bits / 4096.0), 4.0) : mod(floor(bits / 16384.0), 4.0);
   if (bz > 0.0 && bst > 0.5) {
     if (bst < 1.5) { d.y -= bz * (0.04 + 0.14 * (0.5 + 0.5 * s)); d.z += sign(u) * bz * 0.07; }
-    else { d.z = mix(d.z, sign(u) * 0.84 * hl - p.z + d.z * 0.5, bz); d.x -= p.x * 0.06 * bz; }
+    else { d.z = mix(d.z, sign(u) * 0.84 * hl - p.z + d.z * 0.5, bz); d.x -= p.x * 0.06 * bz; vDmgB.y = bz; }
   }
 #endif
   transformed += d;
@@ -301,14 +308,20 @@ if (aDmh.w > 4000.0 && aDmh.w < 5000.0) {
   float lb = mod(floor(bits / 256.0), 16.0);
   float bit = (u > 0.0 ? 0.0 : 2.0) + (s > 0.0 ? 0.0 : 1.0);
   if (aPbr.z > 0.5 && aPbr.z < 6.5 && mod(floor(lb / exp2(bit)), 2.0) > 0.5) { vPbr.z = 0.0; vDmgS.w = 1.0; }
+  if (vDmgB.x > 0.5) vPbr.z = 0.0;
 #endif
 }
 `;
 
 const FRAG_COLOR = /* glsl */ `
 float dMetal = 0.0;
-if (vDmgP.w > 0.001 || vDmgS.x + vDmgS.y + vDmgS.z + vDmgS.w + vDmgQ.x > 0.0) {
+if (vDmgP.w > 0.001 || vDmgS.x + vDmgS.y + vDmgS.z + vDmgS.w + vDmgQ.x + vDmgB.x + vDmgB.y > 0.0) {
 #ifdef DMG_GLASS
+  // Burnt out: the glass has slumped and fallen in.
+  if (vDmgB.x > 0.5) {
+    discard;
+    diffuseColor.rgb = vec3(0.02, 0.019, 0.018); diffuseColor.a = 1.0;
+  }
   // A door that has come off takes its side's glass with it.
   if (vDmgQ.x > 0.5 && abs(vDmgN.x) > 0.6 && ((mod(vDmgQ.x, 2.0) > 0.5 && vDmgP.x > 0.0) || (mod(floor(vDmgQ.x / 2.0), 2.0) > 0.5 && vDmgP.x < 0.0))) discard;
   float gb = vDmgS.z;
@@ -344,7 +357,14 @@ if (vDmgP.w > 0.001 || vDmgS.x + vDmgS.y + vDmgS.z + vDmgS.w + vDmgQ.x > 0.0) {
   }
 #ifdef DMG_DETAIL
   if (vDmgS.w > 0.5) diffuseColor.rgb = diffuseColor.rgb * 0.15 + vec3(0.015);
+  // Burnt out: chrome, rubber, plastic and lenses all one soot, browned where the heat was worst.
+  if (vDmgB.x > 0.5) {
+    float bh = smoothstep(-0.2, 0.6, dmgN(vDmgP.xyz * 2.3) + 0.4 * (vDmgP.y - 0.8));
+    diffuseColor.rgb = mix(vec3(0.016, 0.015, 0.014), vec3(0.13, 0.06, 0.028), bh * 0.6) * (0.75 + 0.25 * dmgN(vDmgP.xyz * 13.0));
+  }
 #endif
+  // A bumper that has come off leaves the crash beam and its foam showing: dark, matte, no paint.
+  if (vDmgB.y > 0.01) { diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.035, 0.036, 0.04), vDmgB.y); dMetal = 0.0; }
   // Parts that have come off (item 44): the hole they leave is the dark of the inside.
   if (vDmgQ.x > 0.5) {
     float uu = vDmgP.z / max(vDmgQ.y, 0.1), pq = vDmgQ.x;
@@ -368,6 +388,7 @@ const FRAG_LIGHT = /* glsl */ `
 #ifndef DMG_GLASS
   roughnessFactor = mix(roughnessFactor, 0.42, dMetal);
   metalnessFactor = mix(metalnessFactor, 1.0, dMetal);
+  if (vDmgB.x > 0.5) { roughnessFactor = 0.9; metalnessFactor = 0.1; }
 #else
   roughnessFactor = mix(roughnessFactor, 0.6, -dMetal);
 #endif
@@ -376,6 +397,8 @@ const FRAG_LIGHT = /* glsl */ `
 const FRAG_COAT = /* glsl */ `
 #ifdef USE_CLEARCOAT
   material.clearcoat *= 1.0 - max(dMetal, 0.0);
+  material.clearcoat *= 1.0 - vDmgB.y;
+  if (vDmgB.x > 0.5) material.clearcoat = 0.0;
   if (vDmgP.w > 0.01) clearcoatNormal = normal;
 #endif
 `;
@@ -397,9 +420,9 @@ export function damageShader(mat: THREE.Material, part: 'paint' | 'detail' | 'gl
   mat.onBeforeCompile = (sh, r) => {
     prev(sh, r);
     sh.uniforms.tDmg = uni;
-    sh.vertexShader = def + 'attribute vec4 aDmg;\nattribute vec4 aDmh;\nvarying vec4 vDmgP;\nvarying vec4 vDmgS;\nvarying vec2 vDmgQ;\nvarying vec3 vDmgN;\n' + NOISE + '\n'
+    sh.vertexShader = def + 'attribute vec4 aDmg;\nattribute vec4 aDmh;\nvarying vec4 vDmgP;\nvarying vec4 vDmgS;\nvarying vec2 vDmgQ;\nvarying vec3 vDmgN;\nvarying vec2 vDmgB;\n' + NOISE + '\n'
       + sh.vertexShader.replace('#include <project_vertex>', VERT + '#include <project_vertex>');
-    sh.fragmentShader = def + 'uniform sampler2D tDmg;\nvarying vec4 vDmgP;\nvarying vec4 vDmgS;\nvarying vec2 vDmgQ;\nvarying vec3 vDmgN;\n' + sh.fragmentShader
+    sh.fragmentShader = def + 'uniform sampler2D tDmg;\nvarying vec4 vDmgP;\nvarying vec4 vDmgS;\nvarying vec2 vDmgQ;\nvarying vec3 vDmgN;\nvarying vec2 vDmgB;\n' + NOISE + '\n' + sh.fragmentShader
       .replace('#include <color_fragment>', '#include <color_fragment>\n' + FRAG_COLOR)
       .replace('#include <clearcoat_normal_fragment_begin>', FRAG_NORMAL + '#include <clearcoat_normal_fragment_begin>')
       .replace('#include <lights_physical_fragment>', FRAG_LIGHT + '#include <lights_physical_fragment>\n' + FRAG_COAT);
@@ -501,9 +524,13 @@ export class LooseParts {
 
   constructor(scene: THREE.Scene, shadows: boolean) {
     // A bar the width of a car, curved round its ends, with a darker lower lip.
-    const g = new THREE.BoxGeometry(1, 0.26, 0.16, 8, 2, 1);
+    // (Unit 7: wrapped harder round the corners and rounded top and bottom, so a hanging one reads as a moulding, not a plank.)
+    const g = new THREE.BoxGeometry(1, 0.26, 0.16, 12, 4, 1);
     const pos = g.getAttribute('position') as THREE.BufferAttribute;
-    for (let i = 0; i < pos.count; i++) { const x = pos.getX(i); pos.setZ(i, pos.getZ(i) - x * x * 0.35); }
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i), y = pos.getY(i) / 0.13, z = pos.getZ(i);
+      pos.setZ(i, (z > 0 ? z * (1 - 0.45 * y * y) : z) - x * x * 0.9 - Math.pow(Math.abs(x) * 2, 6) * 0.12);
+    }
     g.computeVertexNormals();
     this.bumpers = new Pool(scene, g, new THREE.MeshStandardMaterial({ metalness: 0.35, roughness: 0.45 }), 8, 1, 0.26, 0.16, true, shadows);
     // A door or a bonnet: a plain slab in the car's own paint, sized per car.

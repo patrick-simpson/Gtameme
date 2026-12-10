@@ -88,6 +88,18 @@ pause card shows it already).
    out of the sight line (in progress with M3).
 5. **A reset button** ("Start over" on the pause card, and hold Backspace) (in
    progress with M3).
+### Photorealism, unit 7: burnt-out cars look burnt, road grime, sharper paint: pushed Dec 10, ET
+
+Builder Opus. Shaders only (no models, textures or draw calls). `src/ent/carDamage.ts`: burnt flag (+512 on aDmh.w,
+draw-only) shatters glass, kills lamps, turns chrome/rubber/plastic to matte soot with heat marks; a missing
+bumper leaves a dark crash beam; loose bumper rounded (12x4). `src/ent/vehicle.ts`: CHAR_PAINT (finish 3: soot low,
+rust-orange high, ash; no coat) at every LOD; wrecks on dark rims; GRIME streaked grey-brown low + pale dust high on
+every car (0.1 + h^2*0.85); high-only coat roughness 0.04, more saturated reflections, ground reflection darker.
+Pictures scratch/cars9/ (before/after, summer, phone). All tests PASS; 14 kinds load; frame time within noise.
+Owed (unit 7b): paint reflections are soft and low-detail (128-texel street-centre cube; needs SSR or per-car
+probes); phones keep intact glass/chrome on burnt cars; snow on burnt roofs; cabin darkened not gutted; dents are
+blotches; lamp lenses at night, brake discs, tyre sidewalls, contact AO not done; no winter salt grime.
+
 ### Photorealism, unit 6: explosions, smoke, steam, sparks from Blender renders: pushed Dec 10, ET
 
 Builder Opus. New `tools/blender/effects.py` (Mantaflow -> Cycles, `--only blast,steam,dust`, `--fire-only`,
