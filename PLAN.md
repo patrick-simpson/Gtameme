@@ -88,6 +88,45 @@ pause card shows it already).
    out of the sight line (in progress with M3).
 5. **A reset button** ("Start over" on the pause card, and hold Backspace) (in
    progress with M3).
+### Photorealism, unit 9: people (no more glowing at night, lit by the street lamps, cloth folds and fabrics, street colours, feet on the ground): Dec 10, ET
+
+Builder Opus. Shaders and one draw call; no models, textures or downloads (people .glb files untouched, budgets.json
+untouched). The night glow in unit 8's cmp_night.png was real and was not the lamps, fire lights or 7b: people got a
+flat night fill of 1.0 x their own albedo (FILL in `ent/character.ts`), many times what the street round them gets, so
+pale and yellow clothes went over the night bloom threshold (0.56) and haloed, and every walker looked self-lit. Fill is
+now 0.14 x night, and people take the light of the NEAREST STREET LAMP instead: new `src/world/lampHeads.ts` (a grid of
+lamp-head positions; `world/ground.ts` puts each lamp in it, and takes it out when the lamp is knocked down); one more
+texel per crowd row carries the head and its strength; sodium-warm, falls off with distance, slight wrap, no shadow
+(all presets, phones too). What else broke the photo (before pictures): poster colours (pure mustard, teal, orange
+tops, orange skin); clothes as smooth tinted plastic; flat helmet hair; people floating where the sun's shadow did
+not reach. Changes (`ent/character.ts`, medium + high unless said): clothes and skin palettes re-picked as a street
+photo has them (mostly black/grey/white/navy/denim, muted colours, skin at real saturation; array lengths and draw
+order kept so seeds and multiplayer still agree; all presets); cloth gets folds by derivative bump mapping in
+bind-pose space (a soft field over the garment plus ridges bunched at elbows, knees, waist, armpits, ankles; valleys
+darken), denim twill with worn paler thighs/knees, knit ribs on hoodies and beanies, a fine weave elsewhere, pilling;
+each band fades with pixel size so nothing shimmers; cloth rim sheen halved (it flattened the form). Hair: strand
+noise down the head and a two-lobe Kajiya-Kay sheen shadowed by the sun's own shadow term. Faces: redder cheeks, nose
+and ears, a cooler jaw, an oilier T-zone; skin's warm shade tint and "scatter" toned down (it read orange). Contact
+shadows: a soft dark ellipse under every person within 40 m (stride-length, wider when lying; one InstancedMesh,
+registered with core/flip.ts; all presets). A/B switches: `?pskin=0` (old shading), `?pfill=1` (old fill), `?plamp=0`,
+`?ppal=0` (old colours), `?pcontact=0`.
+Cost: one draw call (people_contact). rafprobe high downtown, interleaved A (all switches off) / B, 2+2 rounds:
+standing 44.1 -> 43.9 fps, moving 41.65 -> 41.2 (within the run-to-run spread); 8 people filling the frame
+(scratch/people12/bench.mjs) unchanged. flipcheck high bad:0 (106 checks). Tests: fire/*.mjs (8) --noshots,
+fx/effects.mjs, net/weapons.mjs, net/people.mjs, net/ragdoll.mjs ALL PASS (net/looks.mjs needs `wrangler dev` on
+8787 and only said "no connection"); boots errors [] at high, q=low, mainland medium, --mobile; tsc clean.
+Pictures scratch/people12/: before/ (HEAD, random looks), A/ and A_low_phone/ (the old look via the switches, same
+fixed people as after), after/, after_low_phone/, cmp_<view>.png and cmp_phone_<view>.png pairs (close, face, crowd,
+night, nightclose, nightcrowd, lamp, player, driver, ragdoll), crops_before_after.png; scratch/people12/shots.mjs takes
+them (`--xq=` for switches).
+Owed (honest): up close they still read as game mannequins: the faces are smooth blocky lofts with painted-on AO
+sockets, limbs are tubes, hair is a shell with no alpha edges, garments have no real silhouette or hems; all of that
+is geometry (people.py has UVs only on the head, no baked maps) and wants a Blender re-model and bake, not shader
+work. The fabric detail only shows within a few metres; at play distance the gain is mostly colour, night lighting
+and grounding. Lamp light has no shadow and lights through walls within 11 m; only the ground lamps (not the
+landmark/civic floods or shop windows) light people; a beige patch at the crotch of light trousers (geometry) is
+still there.
+
 ### Photorealism, unit 8: streets and buildings (worn asphalt, slabs, weathered walls, rooms behind the glass, a calmer grade): Dec 10, ET
 
 Builder Opus. What broke the photo most (before pictures): the road, the biggest shape in every frame, was a pale,

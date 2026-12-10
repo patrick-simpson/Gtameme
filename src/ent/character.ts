@@ -37,6 +37,7 @@ import { flip, sendRange } from '../core/flip';
 import { assets } from '../core/assets';
 import { groundAt } from '../world/plan';
 import { waterLevelAt } from '../world/mainland';
+import { lampHeads } from '../world/lampHeads';
 import type { Ragdolls } from './ragdoll';
 import { BONES, MORPHS, PARTS, loadPeople, type BodyKind, type PersonAsset } from './characterAssets';
 
@@ -79,7 +80,12 @@ const MAX_PEOPLE = 160;
 const PAL0 = BONES.length * 3;
 /** After the palette: four texels of morph weights (face, face and eyes, left hand, right hand). */
 const MOR0 = PAL0 + PARTS.length;
-const TEX_W = MOR0 + 4;
+/** After the morphs: the nearest street lamp's head (world xyz) and how hard it lights this person (w, 0 by day). */
+const LAMP0 = MOR0 + 4;
+const TEX_W = LAMP0 + 1;
+/** A person this far (m, along the ground) from a lamp head is out of its light. */
+const LAMP_R = 11;
+const LAMP_OUT = new Float32Array(3);
 const NLOD = 3;
 /** How many people at once may be the full model. */
 const NEAR = 8, NEAR_LOW = 2;
@@ -301,6 +307,77 @@ function put(D: Float32Array, o: number, J: Float32Array, b: number, m: Float64A
  */
 /** Night fill on people (0 by day): a soft moonlit-blue lift so a figure away from the lamps still reads. Written by People.update. */
 const FILL = { value: 0 };
+const QS = new URLSearchParams(location.search);
+/** `?pfill=1` for the old night fill, `?plamp=0` without the street lamps' light (A/B switches, unit 9). */
+const PEOPLE_FILL = +(QS.get('pfill') ?? 0.14);
+const LAMP_I = QS.get('plamp') === '0' ? 0 : +(QS.get('plamp') ?? 14);
+/** `?pskin=0`: the people's shading as it was before unit 9 (cloth folds, fabrics, hair strands, face colour). */
+const PHOTO = QS.get('pskin') !== '0';
+let LAMP_NIGHT = 0;
+
+const PI_ = (n: (typeof PARTS)[number]): number => PARTS.indexOf(n);
+
+/**
+ * Cloth, skin and hair detail for the near people (unit 9). Everything is worked out from the bind-pose position
+ * (vBind, metres in the file's frame, feet at 0) because the bodies carry no UVs: a height field per surface is
+ * turned into a normal by screen derivatives (bump mapping), and each band of it fades before it can shimmer.
+ */
+const PHOTO_GLSL = `
+float pcH3(vec3 p) { return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453); }
+float pcN3(vec3 p) {
+  vec3 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(mix(pcH3(i), pcH3(i + vec3(1, 0, 0)), f.x), mix(pcH3(i + vec3(0, 1, 0)), pcH3(i + vec3(1, 1, 0)), f.x), f.y),
+             mix(mix(pcH3(i + vec3(0, 0, 1)), pcH3(i + vec3(1, 0, 1)), f.x), mix(pcH3(i + vec3(0, 1, 1)), pcH3(i + vec3(1, 1, 1)), f.x), f.y), f.z);
+}
+// How much of a pattern of this many cycles a metre survives at this pixel size (1 sharp, 0 gone).
+float pcKeep(float freq, float px) { return 1.0 - smoothstep(0.25, 0.5, freq * px); }
+vec3 pcBump(vec3 pos, vec3 n, float h) {
+  vec3 dx = dFdx(pos), dy = dFdy(pos);
+  vec3 r1 = cross(dy, n), r2 = cross(n, dx);
+  float det = dot(dx, r1);
+  vec3 g = sign(det) * (dFdx(h) * r1 + dFdy(h) * r2);
+  return normalize(abs(det) * n - g);
+}
+// Bands where a garment bunches: inside the elbows, behind the knees, at the waist, under the arms (bind pose).
+float pcJoint(vec3 b) {
+  float y = b.y, ax = abs(b.x);
+  float elbow = exp(-pow((y - 1.10) / 0.06, 2.0)) * smoothstep(0.17, 0.22, ax);
+  float knee = exp(-pow((y - 0.50) / 0.07, 2.0)) * (1.0 - smoothstep(0.16, 0.22, ax));
+  float waist = exp(-pow((y - 1.00) / 0.05, 2.0)) * (1.0 - smoothstep(0.18, 0.24, ax));
+  float pit = exp(-pow((y - 1.33) / 0.05, 2.0)) * exp(-pow((ax - 0.17) / 0.04, 2.0));
+  float ankle = exp(-pow((y - 0.15) / 0.06, 2.0));
+  return clamp(elbow + knee * 1.2 + waist * 0.7 + pit + ankle * 0.8, 0.0, 1.5);
+}
+`;
+
+/** Most contact shadows drawn at once (the nearest people within CONTACT_DIST). */
+const CONTACT_MAX = 48, CONTACT_DIST = 40;
+/**
+ * The dark where a person meets the ground (unit 9): the sun's shadow covers it at noon, but in the shade, at dusk,
+ * at night under the lamps (which cast none) nothing did, and people stood a finger above the pavement. One draw
+ * call: a soft ellipse per person, black, multiplied in by its alpha.
+ */
+function contactMesh(): THREE.InstancedMesh {
+  const g = new THREE.PlaneGeometry(1, 1);
+  g.rotateX(-Math.PI / 2);
+  const m = new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4,
+    vertexShader: `varying vec2 vUv; varying float vA;
+void main() { vUv = uv * 2.0 - 1.0; vA = instanceColor.r; gl_Position = projectionMatrix * modelViewMatrix * instanceMatrix * vec4(position, 1.0); }`,
+    fragmentShader: `varying vec2 vUv; varying float vA;
+void main() { float r = length(vUv); float a = (0.55 * pow(1.0 - smoothstep(0.0, 1.0, r), 1.3) + 0.45 * (1.0 - smoothstep(0.0, 0.5, r))) * vA; gl_FragColor = vec4(0.02, 0.025, 0.035, a); }`,
+  });
+  const mesh = new THREE.InstancedMesh(g, m, CONTACT_MAX);
+  mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(CONTACT_MAX * 3), 3);
+  mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  mesh.instanceColor.setUsage(THREE.DynamicDrawUsage);
+  mesh.frustumCulled = false;
+  mesh.count = 0;
+  mesh.name = 'people_contact';
+  mesh.renderOrder = 1;
+  return mesh;
+}
+const CM = new THREE.Matrix4(), CQ = new THREE.Quaternion(), CP = new THREE.Vector3(), CS = new THREE.Vector3(), CY = new THREE.Vector3(0, 1, 0);
 
 function skinned(tex: THREE.DataTexture, lit: boolean, morph: boolean, pbr: boolean): (shader: { vertexShader: string; fragmentShader: string; uniforms: Record<string, THREE.IUniform> }) => void {
   return (shader) => {
@@ -312,7 +389,10 @@ attribute float aRow;
 ${morph ? 'attribute vec3 aM0;\nattribute vec3 aM1;\nattribute vec3 aM2;\nattribute vec3 aM3;\nattribute vec3 aM4;' : ''}
 uniform highp sampler2D uPeople;
 varying float vCls;
+varying float vPart;
 varying vec3 vBind;
+varying vec3 vLampV;
+varying float vLampI;
 vec4 pcM0, pcM1, pcM2, pcPal;
 void pcFetch() {
   int r = int(aRow + 0.5), a = int(aSkin.x + 0.5) * 3, b = int(aSkin.y + 0.5) * 3;
@@ -322,7 +402,7 @@ void pcFetch() {
   pcPal = texelFetch(uPeople, ivec2(${PAL0} + int(aSkin.w + 0.5), r), 0);
 }`);
     if (lit) {
-      v = v.replace('#include <color_vertex>', 'pcFetch();\n#include <color_vertex>\nvColor.rgb *= mix(pcPal.rgb, vec3(1.0), aInfo.y);\nvCls = aInfo.x;\nvBind = position;')
+      v = v.replace('#include <color_vertex>', 'pcFetch();\n#include <color_vertex>\nvColor.rgb *= mix(pcPal.rgb, vec3(1.0), aInfo.y);\nvCls = aInfo.x;\nvPart = aSkin.w;\nvBind = position;')
         .replace('#include <beginnormal_vertex>', '#include <beginnormal_vertex>\nobjectNormal = vec3(dot(pcM0.xyz, objectNormal), dot(pcM1.xyz, objectNormal), dot(pcM2.xyz, objectNormal));');
     }
     const shape = morph ? `vec3 pcQ = position;
@@ -335,42 +415,124 @@ void pcFetch() {
   pcQ += aM0 * wa.x + aM1 * wa.y + aM2 * wa.z + aM3 * wa.w + aM4 * wb;
 }
 vec4 pcP = vec4(pcQ, 1.0);` : 'vec4 pcP = vec4(position, 1.0);';
+    // The nearest street lamp, as a vector in view space from this vertex (the crowd mesh sits at the origin, so
+    // `transformed` is already in world space).
+    const lamp = lit ? `
+{ vec4 pcL = texelFetch(uPeople, ivec2(${LAMP0}, int(aRow + 0.5)), 0); vLampI = pcL.w; vLampV = mat3(viewMatrix) * (pcL.xyz - transformed); }` : '';
     shader.vertexShader = v.replace('#include <begin_vertex>',
-      (lit ? '' : 'pcFetch();\n') + shape + '\nvec3 transformed = vec3(dot(pcM0, pcP), dot(pcM1, pcP), dot(pcM2, pcP)) * pcPal.a;');
+      (lit ? '' : 'pcFetch();\n') + shape + '\nvec3 transformed = vec3(dot(pcM0, pcP), dot(pcM1, pcP), dot(pcM2, pcP)) * pcPal.a;' + lamp);
     if (lit) {
       shader.uniforms.uFill = FILL;
+      // The street lamp: sodium-warm, falling off with distance, wrapped a little round the body the way a big
+      // diffuse lamp head lights a person (no shadow: it is one lamp, close, and above).
       shader.fragmentShader = shader.fragmentShader
-        .replace('#include <common>', '#include <common>\nuniform float uFill;')
-        .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\nreflectedLight.indirectDiffuse += diffuseColor.rgb * uFill * vec3(0.74, 0.82, 1.0);');
+        .replace('#include <common>', '#include <common>\nuniform float uFill;\nvarying vec3 vLampV;\nvarying float vLampI;')
+        .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
+reflectedLight.indirectDiffuse += diffuseColor.rgb * uFill * vec3(0.74, 0.82, 1.0);
+if (vLampI > 0.001) {
+  float pcLd = length(vLampV);
+  float pcLn = dot(normal, vLampV / pcLd);
+  reflectedLight.directDiffuse += BRDF_Lambert(diffuseColor.rgb) * vec3(1.0, 0.60, 0.27) * vLampI * clamp((pcLn + 0.4) / 1.4, 0.0, 1.0) / (1.0 + 0.09 * pcLd * pcLd);
+}`);
     }
     if (!pbr) return;
+    const P = PI_;
     // Skin, cloth, leather, rubber, hair, metal, eye, plastic: each its own roughness; cloth gets a
     // soft sheen at grazing angles and skin a warmer shadow side, which is as much subsurface as this can afford.
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying float vCls;\nvarying vec3 vBind;')
+      .replace('#include <common>', `#include <common>\nvarying float vCls;\nvarying float vPart;\nvarying vec3 vBind;\n${PHOTO ? PHOTO_GLSL : ''}`)
       // Up close cloth has a weave and skin is not one flat colour. Both fade out before they can shimmer.
       .replace('#include <color_fragment>', `#include <color_fragment>
 int pcC = int(vCls + 0.5);
+int pcPt = int(vPart + 0.5);
 float pcNear = 1.0 - smoothstep(0.35, 1.2, fwidth(vBind.y) * 1100.0);
 vec2 pcW = vec2(sin(vBind.x * 1100.0 + vBind.z * 700.0), sin(vBind.y * 1100.0));
-if (pcC == 1) diffuseColor.rgb *= 1.0 + 0.07 * pcNear * pcW.x * pcW.y + 0.035 * sin(vBind.y * 31.0 + 2.0 * sin(vBind.x * 17.0 + vBind.z * 13.0));
-else if (pcC == 0) diffuseColor.rgb *= vec3(1.0, 0.985, 0.975) + vec3(0.03, 0.045, 0.045) * sin(vBind.y * 23.0 + 3.0 * sin(vBind.x * 41.0 + vBind.z * 29.0));`)
+float pcBH = 0.0;
+${PHOTO ? `
+float pcPx = max(fwidth(vBind.y), 1e-5);
+if (pcC == 1) {
+  // Folds: a soft field over the whole garment, then bunched ridges at the joints. Valleys darken (the
+  // cloth shades itself), so the folds read even past the distance their normals stop mattering.
+  float pcJ = pcJoint(vBind);
+  float pcF = pcN3(vBind * vec3(9.0, 5.0, 9.0)) * 0.6 + pcN3(vBind * vec3(21.0, 11.0, 21.0) + 3.1) * 0.4;
+  float pcR = sin(vBind.y * 150.0 + 6.0 * pcN3(vBind * 30.0)) * pcJ;
+  pcBH = (pcF * 0.009 + pcR * 0.0018 * pcKeep(24.0, pcPx));
+  diffuseColor.rgb *= 0.86 + 0.2 * pcF - 0.10 * max(-pcR, 0.0);
+  bool pcDenim = pcPt == ${P('jeans')};
+  bool pcKnit = pcPt == ${P('hoodie')} || pcPt == ${P('beanie')};
+  if (pcDenim) {
+    // Twill: diagonal ribs, white weft showing through, worn paler on the thighs and knees.
+    float pcT = sin((vBind.y * 0.7 + (vBind.x + vBind.z) * 0.7) * 1900.0);
+    float pcKeepT = pcKeep(300.0, pcPx);
+    pcBH += 0.00012 * pcT * pcKeepT;
+    float pcWear = smoothstep(0.35, 0.85, pcN3(vBind * vec3(14.0, 4.0, 14.0))) * (0.5 + 0.5 * exp(-pow((vBind.y - 0.62) / 0.16, 2.0)));
+    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.42, 0.50, 0.62) * max(diffuseColor.b * 2.2, 0.35), 0.22 * pcWear);
+    diffuseColor.rgb *= 1.0 + 0.10 * pcT * pcKeepT;
+  } else if (pcKnit) {
+    // Knit: vertical ribs of stitches.
+    float pcK = sin(atan(vBind.x, vBind.z + 0.001) * 90.0) * sin(vBind.y * 700.0);
+    pcBH += 0.00018 * pcK * pcKeep(140.0, pcPx);
+    diffuseColor.rgb *= 1.0 + 0.06 * pcK * pcKeep(140.0, pcPx);
+  } else {
+    float pcWv = pcW.x * pcW.y;
+    pcBH += 0.00006 * pcWv * pcKeep(180.0, pcPx);
+  }
+  // Pilling and dust: no garment is one clean colour.
+  diffuseColor.rgb *= 0.96 + 0.08 * pcN3(vBind * 160.0) * pcKeep(160.0, pcPx);
+} else if (pcC == 4) {
+  // Hair: strands that run down the head, light ends and dark roots, a little gap between locks at the edges.
+  float pcS = pcN3(vec3(vBind.x * 420.0, vBind.y * 18.0, vBind.z * 420.0)) * 0.6 + pcN3(vec3(vBind.x * 90.0, vBind.y * 6.0, vBind.z * 90.0) + 7.0) * 0.4;
+  float pcSk = pcKeep(300.0, pcPx);
+  pcBH = 0.0007 * pcS * pcSk;
+  diffuseColor.rgb *= mix(1.0, 0.72 + 0.5 * pcS, 0.5 + 0.5 * pcSk);
+} else if (pcC == 0 && vBind.y > 1.50 && pcPt == ${P('head')}) {
+  // The face's colour: redder cheeks, nose and ears, a cooler jaw, a faint mottle.
+  float pcAx = abs(vBind.x);
+  float pcCheek = exp(-pow((vBind.y - 1.615) / 0.022, 2.0) - pow((pcAx - 0.042) / 0.018, 2.0));
+  float pcNose = exp(-pow((vBind.y - 1.612) / 0.015, 2.0) - pow(pcAx / 0.010, 2.0)) * step(0.0, vBind.z);
+  float pcEar = smoothstep(0.065, 0.078, pcAx) * exp(-pow((vBind.y - 1.63) / 0.03, 2.0));
+  float pcJaw = exp(-pow((vBind.y - 1.565) / 0.03, 2.0)) * smoothstep(0.0, 0.02, vBind.z);
+  diffuseColor.rgb *= mix(vec3(1.0), vec3(1.04, 0.90, 0.88), clamp(pcCheek * 0.8 + pcNose * 0.7 + pcEar * 0.6, 0.0, 1.0));
+  diffuseColor.rgb *= mix(vec3(1.0), vec3(0.95, 0.96, 1.0), pcJaw * 0.5);
+  diffuseColor.rgb *= 0.97 + 0.06 * pcN3(vBind * 300.0) * pcKeep(300.0, pcPx);
+}` : `
+if (pcC == 1) diffuseColor.rgb *= 1.0 + 0.07 * pcNear * pcW.x * pcW.y + 0.035 * sin(vBind.y * 31.0 + 2.0 * sin(vBind.x * 17.0 + vBind.z * 13.0));`}
+if (pcC == 0) diffuseColor.rgb *= vec3(1.0, 0.985, 0.975) + vec3(0.03, 0.045, 0.045) * sin(vBind.y * 23.0 + 3.0 * sin(vBind.x * 41.0 + vBind.z * 29.0));`)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
-if (pcC == 1) normal = normalize(normal + 0.10 * pcNear * vec3(pcW.x, pcW.y, 0.0));
+${PHOTO ? 'if (pcBH != 0.0) normal = pcBump(-vViewPosition, normal, pcBH);' : 'if (pcC == 1) normal = normalize(normal + 0.10 * pcNear * vec3(pcW.x, pcW.y, 0.0));'}
 // Pores: a fine, uneven grain on skin, gone before it can shimmer.
-else if (pcC == 0) normal = normalize(normal + 0.045 * pcNear * vec3(sin(vBind.x * 1900.0 + vBind.y * 1300.0) * sin(vBind.z * 1700.0 - vBind.x * 900.0), sin(vBind.y * 2100.0 + vBind.z * 1500.0) * sin(vBind.x * 1600.0), 0.0));`)
+if (pcC == 0) normal = normalize(normal + 0.045 * pcNear * vec3(sin(vBind.x * 1900.0 + vBind.y * 1300.0) * sin(vBind.z * 1700.0 - vBind.x * 900.0), sin(vBind.y * 2100.0 + vBind.z * 1500.0) * sin(vBind.x * 1600.0), 0.0));`)
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
-roughnessFactor = pcC == 0 ? 0.56 + 0.12 * sin(vBind.y * 47.0 + 2.0 * sin(vBind.x * 53.0 + vBind.z * 31.0)) : pcC == 1 ? 0.93 : pcC == 2 ? 0.46 : pcC == 3 ? 0.78 : pcC == 4 ? 0.52 : pcC == 5 ? 0.32 : pcC == 6 ? 0.06 : 0.28;`)
+roughnessFactor = pcC == 0 ? 0.56 + 0.12 * sin(vBind.y * 47.0 + 2.0 * sin(vBind.x * 53.0 + vBind.z * 31.0)) : pcC == 1 ? 0.93 : pcC == 2 ? 0.46 : pcC == 3 ? 0.78 : pcC == 4 ? ${PHOTO ? '0.62' : '0.52'} : pcC == 5 ? 0.32 : pcC == 6 ? 0.06 : 0.28;
+${PHOTO ? `// Skin: oilier down the middle of the face (forehead, nose, chin), drier on the cheeks.
+if (pcC == 0 && vBind.y > 1.58) roughnessFactor -= 0.10 * exp(-pow(abs(vBind.x) / 0.02, 2.0));` : ''}`)
       .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nif (pcC == 5) metalnessFactor = 1.0;')
       .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
 float pcRim = pow(1.0 - saturate(dot(normal, normalize(vViewPosition))), 3.0);
-if (pcC == 1) { reflectedLight.indirectDiffuse *= 1.0 + 0.7 * pcRim; reflectedLight.directDiffuse *= 1.0 + 0.4 * pcRim; }
+if (pcC == 1) { reflectedLight.indirectDiffuse *= 1.0 + ${PHOTO ? '0.35' : '0.7'} * pcRim; reflectedLight.directDiffuse *= 1.0 + ${PHOTO ? '0.25' : '0.4'} * pcRim; }
 else if (pcC == 0) {
-  reflectedLight.indirectDiffuse *= vec3(1.14, 1.0, 0.9); reflectedLight.directDiffuse *= vec3(1.0) + vec3(0.22, 0.05, 0.0) * pcRim;
+  reflectedLight.indirectDiffuse *= ${PHOTO ? 'vec3(1.07, 1.0, 0.95)' : 'vec3(1.14, 1.0, 0.9)'}; reflectedLight.directDiffuse *= vec3(1.0) + vec3(0.22, 0.05, 0.0) * pcRim;
   // Light scattering under the skin: a warm red glow in the shade, strongest where the surface turns away (ears, nose, fingers).
-  reflectedLight.indirectDiffuse += diffuseColor.rgb * vec3(0.10, 0.030, 0.010) * (0.35 + 0.65 * pcRim);
+  reflectedLight.indirectDiffuse += diffuseColor.rgb * ${PHOTO ? 'vec3(0.07, 0.022, 0.010)' : 'vec3(0.10, 0.030, 0.010)'} * (0.35 + 0.65 * pcRim);
 }
-else if (pcC == 4) { reflectedLight.indirectDiffuse *= 1.0 + 0.5 * pcRim; }
+else if (pcC == 4) {
+  reflectedLight.indirectDiffuse *= 1.0 + 0.5 * pcRim;
+${PHOTO ? `  // Hair's sheen runs across the strands (Kajiya-Kay), two lobes: a white one and a coloured one lower down.
+  #if NUM_DIR_LIGHTS > 0
+  {
+    vec3 pcL = directionalLights[0].direction, pcV = normalize(vViewPosition);
+    vec3 pcUp = normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz);
+    vec3 pcT = normalize(pcUp - normal * dot(pcUp, normal) + 1e-4);
+    float pcNl = dot(normal, pcL);
+    // How much sun reaches here: the diffuse light already carries the shadow maps' answer.
+    float pcSun = clamp(dot(reflectedLight.directDiffuse, vec3(0.3, 0.6, 0.1)) / max(dot(BRDF_Lambert(diffuseColor.rgb) * directionalLights[0].color, vec3(0.3, 0.6, 0.1)) * max(pcNl, 0.08), 1e-4), 0.0, 1.0);
+    vec3 pcHh = normalize(pcL + pcV);
+    float pcTh1 = dot(pcT, normalize(pcHh + 0.12 * normal)), pcTh2 = dot(pcT, normalize(pcHh - 0.10 * normal));
+    float pcS1 = pow(max(sqrt(max(1.0 - pcTh1 * pcTh1, 0.0)), 0.0), 90.0), pcS2 = pow(max(sqrt(max(1.0 - pcTh2 * pcTh2, 0.0)), 0.0), 24.0);
+    reflectedLight.directSpecular += directionalLights[0].color * pcSun * smoothstep(-0.1, 0.3, pcNl) * (0.06 * pcS1 + 0.05 * pcS2 * (diffuseColor.rgb * 2.0 + 0.05));
+  }
+  #endif` : ''}
+}
 // Eyes are wet and catch light from everywhere: without this they are two dark holes under any hat.
 else if (pcC == 6) { reflectedLight.indirectDiffuse += diffuseColor.rgb * 0.22 * (0.25 + reflectedLight.indirectDiffuse); }`);
   };
@@ -1127,12 +1289,16 @@ function taper(shader: { vertexShader: string }): void {
 
 // ── Wardrobe ─────────────────────────────────────────────────────────────────
 
-const SKINS = [0xf3d3b8, 0xe8b990, 0xd9a273, 0xc08a5c, 0xa26b45, 0x7d4d30, 0x5c3822];
-const HAIRS = [0x1d1a1a, 0x1d1a1a, 0x3a2a20, 0x3a2a20, 0x6a4a30, 0xa57a42, 0xd8b56e, 0x9c4326, 0x8e8d88, 0xe4dfd3];
-const TOPS = [0xf2e8cf, 0x2a9d8f, 0xf0a202, 0xe4572e, 0x14213d, 0x8a9a6b, 0x9c4a3c, 0x7fb0bd, 0xc9774f, 0xf2e8cf];
-const BOTTOMS = [0x3d5a80, 0x2b3c5a, 0x6f8fae, 0xb8a57a, 0x9a8c68, 0x2b2d33, 0x45474d];
-const SHOES = [0x2b2d33, 0x2b2d33, 0x5a3a26, 0x7a5236, 0xf2e8cf, 0x14213d, 0xe4572e];
-const HATS = [0x14213d, 0xe4572e, 0xf0a202, 0x2a9d8f, 0xf2e8cf, 0x8a9a6b, 0x9c4a3c];
+// Colours as a street photo has them (unit 9): skin tones at their real, modest saturation; clothes mostly black,
+// grey, white, navy and denim, with a few muted colours. `?ppal=0` for the old poster colours (A/B). Lengths and order of draws are unchanged, so a seed
+// still picks the same garment slot on every page.
+const OLDPAL = new URLSearchParams(location.search).get('ppal') === '0';
+const SKINS = OLDPAL ? [0xf3d3b8, 0xe8b990, 0xd9a273, 0xc08a5c, 0xa26b45, 0x7d4d30, 0x5c3822] : [0xe8c4a8, 0xdcae8f, 0xc89270, 0xad7a5a, 0x8d5d42, 0x6b4431, 0x4a2f22];
+const HAIRS = OLDPAL ? [0x1d1a1a, 0x1d1a1a, 0x3a2a20, 0x3a2a20, 0x6a4a30, 0xa57a42, 0xd8b56e, 0x9c4326, 0x8e8d88, 0xe4dfd3] : [0x1d1a1a, 0x1d1a1a, 0x3a2a20, 0x3a2a20, 0x5e4430, 0x9a7546, 0xc8a774, 0x8a4128, 0x8e8d88, 0xd9d5cc];
+const TOPS = OLDPAL ? [0xf2e8cf, 0x2a9d8f, 0xf0a202, 0xe4572e, 0x14213d, 0x8a9a6b, 0x9c4a3c, 0x7fb0bd, 0xc9774f, 0xf2e8cf] : [0xe6e3dc, 0x2b2c30, 0xb8923f, 0x9a4632, 0x1f2a3f, 0x67704f, 0x6b2e34, 0x8fa8bb, 0x8a8c8f, 0xd6d2c8];
+const BOTTOMS = OLDPAL ? [0x3d5a80, 0x2b3c5a, 0x6f8fae, 0xb8a57a, 0x9a8c68, 0x2b2d33, 0x45474d] : [0x3b4e6b, 0x262f42, 0x6e84a0, 0xa8977a, 0x6f6a55, 0x232428, 0x55575c];
+const SHOES = OLDPAL ? [0x2b2d33, 0x2b2d33, 0x5a3a26, 0x7a5236, 0xf2e8cf, 0x14213d, 0xe4572e] : [0x2b2d33, 0x2b2d33, 0x4a3222, 0x7a5a3e, 0xe8e6e0, 0x1d2436, 0x8e3a2c];
+const HATS = OLDPAL ? [0x14213d, 0xe4572e, 0xf0a202, 0x2a9d8f, 0xf2e8cf, 0x8a9a6b, 0x9c4a3c] : [0x1d2436, 0x8c3a2e, 0xae8a3a, 0x3d5f5c, 0xdedad0, 0x5f6648, 0x6b2e34];
 const CUTS_F: HairCut[] = ['long', 'long', 'tail', 'tail', 'bun', 'part', 'curls', 'afro', 'crop'];
 const CUTS_M: HairCut[] = ['crop', 'crop', 'crop', 'part', 'part', 'curls', 'afro', 'bald', 'bald'];
 const TOPS_F: TopKind[] = ['tee', 'tee', 'shirt', 'hoodie', 'jacket', 'dress', 'dress'];
@@ -1165,6 +1331,8 @@ export class People implements PeopleApi {
   private assets: PersonAsset[] = [];
   /** One mesh per body and level of detail: index = body * NLOD + lod. */
   private readonly skins: THREE.Mesh[] = [];
+  /** Contact shadows under the near people (null until the bodies load, or with `?pcontact=0`). */
+  private contact: THREE.InstancedMesh | null = null;
   private readonly rows: THREE.InstancedBufferAttribute[] = [];
   private readonly counts: number[] = [];
   /** Which row lists changed this frame: the others are not sent to the GPU again. */
@@ -1252,6 +1420,11 @@ export class People implements PeopleApi {
       }
     }
     this.assets = assets;
+    if (new URLSearchParams(location.search).get('pcontact') !== '0') {
+      this.contact = contactMesh();
+      flip.mesh(this.contact, true);
+      this.game.scene.add(this.contact);
+    }
   }
 
   spawn(x: number, z: number, h: number, look?: Look): Person {
@@ -1333,7 +1506,9 @@ export class People implements PeopleApi {
     const far = Math.min(DRAW_DIST, g.quality.drawDist * 0.3);
     const far2 = far * far, detail2 = DETAIL_DIST * DETAIL_DIST;
 
-    FILL.value = 1.0 * g.sky.night;
+    // Night fill was 1.0 x albedo, flat: brighter than the street round them, so pale clothes bloomed (unit 9).
+    FILL.value = PEOPLE_FILL * g.sky.night;
+    LAMP_NIGHT = g.sky.night;
     OUT_M = this.mesh.instanceMatrix.array as Float32Array;
     OUT_C = this.tint.array as Float32Array;
     OUT_S = this.shape.array as Float32Array;
@@ -1343,7 +1518,7 @@ export class People implements PeopleApi {
     const skinned = this.assets.length > 0;
     const low = g.quality.name === 'low';
     const lod2 = (low ? LOD_DIST_LOW : LOD_DIST) ** 2, lod3 = (low ? LOD2_DIST_LOW : LOD2_DIST) ** 2;
-    let row = 0;
+    let row = 0, nC = 0;
     for (let i = 0; i < this.counts.length; i++) this.counts[i] = 0;
     // The full model carries every garment and haircut, so its vertex cost is several people's. Only the
     // nearest few get it; in a packed crowd the rest are the middle model, which at that range looks the same.
@@ -1382,6 +1557,7 @@ export class People implements PeopleApi {
         const ra = this.rows[m].array as Float32Array, ri = this.counts[m]++;
         if (ra[ri] !== row) { ra[ri] = row; this.rowDirty[m] = true; }
         this.skin(b, row++, this.assets[b.kind].joints);
+        if (this.contact && d2 < CONTACT_DIST * CONTACT_DIST && nC < CONTACT_MAX) nC = this.foot(b, nC, d2);
       } else {
         this.draw(b, d2 > detail2);
       }
@@ -1395,6 +1571,11 @@ export class People implements PeopleApi {
       this.rowDirty[i] = false;
     }
     if (row > 0) this.tex.needsUpdate = true;
+    if (this.contact) {
+      this.contact.count = nC;
+      this.contact.visible = nC > 0;
+      if (nC > 0) { sendRange(this.contact.instanceMatrix, nC * 16); sendRange(this.contact.instanceColor!, nC * 3); }
+    }
 
     const n = OUT_N;
     this.mesh.count = n;
@@ -1593,6 +1774,22 @@ export class People implements PeopleApi {
    * neck's turns shared between two joints each and the collar bones lifting
    * when an arm goes up.
    */
+  /** Person b's contact shadow into slot n; returns the next free slot. */
+  private foot(b: Body, n: number, d2: number): number {
+    if (b.occupant || b.rag || b.pose === 'sit' || b.pose === 'swim' || b.pose === 'jump' || b.cur[WATER] > 0.05) return n;
+    const k = b.look.height, w = b.look.build, down = b.pose === 'down' || b.pose === 'fall';
+    const stride = clamp01(b.speed / 3);
+    const along = down ? 2.1 * k : (0.95 + 0.5 * stride) * k, across = down ? 1.0 * w : 0.85 * w;
+    CS.set(across, 1, along);
+    CQ.setFromAxisAngle(CY, b.h);
+    CP.set(b.x, b.y + 0.025, b.z);
+    CM.compose(CP, CQ, CS);
+    CM.toArray(this.contact!.instanceMatrix.array as Float32Array, n * 16);
+    const a = 0.8 * (1 - smooth((Math.sqrt(d2) - (CONTACT_DIST - 10)) / 10));
+    (this.contact!.instanceColor!.array as Float32Array)[n * 3] = a;
+    return n + 1;
+  }
+
   private skin(b: Body, row: number, J: Float32Array): void {
     const c = b.cur, D = this.data, o = row * TEX_W * 4;
     const L = b.look, k = L.height, W = L.build;
@@ -1600,6 +1797,11 @@ export class People implements PeopleApi {
     const wide = 1 + (W - 1) * 0.8, deep = 1 + (W - 1) * 0.6, limb = 1 + (W - 1) * 0.45;
     D.set(b.pal, o + PAL0 * 4);
     D.set(b.mor, o + MOR0 * 4);
+    {
+      const q = o + LAMP0 * 4, d = LAMP_NIGHT > 0.02 ? lampHeads.nearest(b.x, b.z, LAMP_R, LAMP_OUT) : -1;
+      if (d < 0) { D[q] = b.x; D[q + 1] = b.y + 6; D[q + 2] = b.z; D[q + 3] = 0; }
+      else { D[q] = LAMP_OUT[0]; D[q + 1] = LAMP_OUT[1]; D[q + 2] = LAMP_OUT[2]; D[q + 3] = LAMP_NIGHT * LAMP_I * (1 - smooth((d - (LAMP_R - 3)) / 3)); }
+    }
 
     const P = M_PELVIS;
     const sh = Math.sin(b.h) * k, ch = Math.cos(b.h) * k;

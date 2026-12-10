@@ -8,6 +8,7 @@
 // add up (trees, lamps) are instanced and bucketed by region, so the main pass
 // and, more importantly, the shadow pass only draw the ones nearby.
 
+import { lampHeads } from './lampHeads';
 import * as THREE from 'three';
 import type { Game } from '../core/game';
 import type { WorldPart } from '../core/api';
@@ -1127,6 +1128,7 @@ class Ground implements WorldPart {
       mesh.setMatrixAt(f.i, M.compose(FELL_P, Q, FELL_S));
       rewrote(mesh);
     }
+    if (f.halo >= 0) lampHeads.out(f.halo);
     if (f.halo >= 0 && this.haloPos) { this.haloPos.setY(f.halo, -900); this.haloPos.needsUpdate = true; }
     if (f.halo >= 0 && this.streakPos) { for (let k = 0; k < 4; k++) this.streakPos.setY(f.halo * 4 + k, -900); this.streakPos.needsUpdate = true; }
     const fb = f.sig >= this.sigMain ? this.bulbsMain : this.bulbs;
@@ -1538,6 +1540,7 @@ class Ground implements WorldPart {
     this.felled.set(lp, { inst: this.lamps, i: li, axis: 2, halo: this.halos.length / 3, sig: -1 });
     const fx = Math.sin(h), fz = Math.cos(h);
     this.halos.push(x + fx * LAMP_REACH, y + LAMP_H, z + fz * LAMP_REACH);
+    lampHeads.put(this.halos.length / 3 - 1, x + fx * LAMP_REACH, y + LAMP_H - 0.25, z + fz * LAMP_REACH);
     // The pool of light is centered under the head and cut at the curb line: the part on the
     // road lies on the road, the part behind lies on the sidewalk, and the UVs keep it one disc.
     const R = 9, n0 = LAMP_REACH - R, n1 = LAMP_REACH + R, cut = (STRIP - n0) / (n1 - n0);
