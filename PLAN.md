@@ -88,6 +88,20 @@ pause card shows it already).
    out of the sight line (in progress with M3).
 5. **A reset button** ("Start over" on the pause card, and hold Backspace) (in
    progress with M3).
+### Fire part two, unit 2: props burn, flames from a Blender fire sim: pushed Dec 9, night ET
+
+Builder Opus. `src/sim/fire.ts` (prop fires, `igniteAt(x, z, radius, {cars, grass})` for the weapons units),
+`src/world/ground.ts` (furniture fuelOf/char, soot instance colour), `src/ent/weapons.ts` (explode calls igniteAt),
+`src/fx/particles.ts` (atlas 512x512, flipbook rows 2-3 via assets.blob, old puffs until loaded),
+`tools/blender/flames.py` (Mantaflow fire, Cycles 48 spp, 8 frames 128 px; `-- --pack-only`),
+`public/textures/flames.webp` (30 KB), `tools/fire/props.mjs` (new, ALL PASS high + low).
+- Bins (40 s), benches (55 s), news boxes (30 s) catch within a 3 m gap after ~4 s, from blasts at once; embers
+  reach the next prop (8 m) at 0.6 rate, at most two deep; MAX_PROPS 3 inside MAX_BLAZES 6; host only.
+- Charred = instance colour to soot; restored after 900 s out of sight; never relights. Dumpsters skipped (merged mesh).
+Owed (now unit 2b, owner wants the fire PHOTOGRAPHIC): bigger/cleaner flipbook (more frames, 128+ spp, narrower
+emitter), smoke pass with alpha, flickering point lights, ground scorch decal, battery-jet flipbook, KTX2. Metal bin
+char is subtle; a knocked-over charred prop is not drawn.
+
 ### Fire part two, unit 1 of 5: cars catch fire four new ways, the Bolt's battery fire: pushed Dec 9, evening ET
 
 Brief `tools/briefs/fire-dec9.md` (owner: all four ignition ways; Molotov AND flamethrower; Blender/Krita welcome).

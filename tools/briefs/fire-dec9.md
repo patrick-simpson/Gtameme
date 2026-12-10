@@ -25,6 +25,13 @@ scorch sprite sheets or flipbooks where they beat what particles.ts draws proced
 the job-runner plugin) for painted textures such as scorch decals and charred paint. Any new asset must stay
 inside the model/texture budgets and load through core/assets.ts.
 
+Owner, Dec 9 (later still): "Can we make the fire look photographic and try to make more things look
+photorealistic." Fire: real Blender (Mantaflow) fire/smoke sims rendered in Cycles into flipbook sprite sheets,
+drawn as soft billboards with flickering light (started in unit 2). Then, in this order, one at a time (owner's
+pick): 6. all other effects (explosions, smoke, sparks, steam) from the same pipeline; 7. cars (paint, glass,
+chrome, dirt and wear); 8. streets and buildings (wet asphalt, cracked pavement, brick, windows); 9. people
+(faces, clothes, skin). Budgets still hold; phones keep a lighter path.
+
 ## Units (one worker at a time, each ends in a push)
 1. **Ignition + the Bolt's battery fire.** The four ways above, plus: a burning Bolt (kind `bolt`) is a
    lithium battery fire. Much larger flames (bigger emitter, taller, white-blue flashes / jets of

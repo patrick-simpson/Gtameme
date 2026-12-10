@@ -21,7 +21,7 @@ import * as THREE from 'three';
 import type { Game } from '../core/game';
 import type { Person, Vehicle } from '../core/api';
 import type { FireHandle, P3 } from '../fx/particles';
-import { tankHit } from '../sim/fire';
+import { igniteAt, tankHit } from '../sim/fire';
 import type { Peds } from '../sim/peds';
 import type { RayHit } from '../world/collide';
 import { RNG, angleDiff, clamp, clamp01, damp, lerp } from '../core/util';
@@ -842,6 +842,8 @@ export class Weapons {
       if (!p.seated && f > 0.2) p.knockDown(nx * 9 * f, nz * 9 * f, 2 + 4 * f);
     }
     if (world) this.peds?.alarm(x, z, 50);
+    // Bins, benches and news boxes beside it catch (Dec 9, sim/fire.ts; the host's or a lone browser's to light).
+    if (world) igniteAt(x, z, radius * 0.5);
     this.evShot.x = x; this.evShot.z = z; this.evShot.loud = true;
     g.emit('shot', this.evShot);
     if (byPlayer) this.crime('explosion', x, z, 2);

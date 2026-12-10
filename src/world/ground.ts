@@ -64,6 +64,21 @@ const WIDE_REGION = 1080;
 const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), E = new THREE.Euler();
 const P = new THREE.Vector3(), S = new THREE.Vector3(), COL = new THREE.Color();
 const ZERO = new THREE.Matrix4().makeScale(0, 0, 0);
+
+/** What a piece of street furniture burns as (sim/fire.ts, Dec 9): a litter bin, a slatted bench, a newspaper box. */
+export type Fuel = 'bin' | 'bench' | 'news';
+/**
+ * The street furniture's door for sim/fire.ts (Dec 9, part two): fuelOf says whether a prop burns and as what (null for
+ * a hydrant, a mailbox, a post, or a prop this file did not stand); char(p, true) turns its instance to soot (the far
+ * model and, through PropField's copy of the colour, the modelled one up close), char(p, false) gives it its paint back.
+ * Filled in by the Ground; until then nothing burns.
+ */
+export const furniture = {
+  fuelOf: (_p: Prop): Fuel | null => null,
+  char: (_p: Prop, _on: boolean): void => {},
+};
+/** Soot: what is left of the paint once a bin or bench has burnt out (times the instance's own colour, so the news boxes' tints still read a little). */
+const CHAR = [0.07, 0.062, 0.055];
 // Scratch for laying a sheared pole down.
 const FELL_P = new THREE.Vector3(), FELL_S = new THREE.Vector3(), FELL_A = new THREE.Vector3(), FELL_Q = new THREE.Quaternion();
 /** What a lamp or signal needs to be shown fallen: its instance, the model axis its arm runs along, its halo and its signal heads. */
@@ -1027,6 +1042,20 @@ class Ground implements WorldPart {
     for (const f of this.furn) { f.build(this.root, false); this.hideFar(f.meshes, 150); }
     this.lights();
     this.claims.clear();
+
+    const fuels: (Fuel | null)[] = [null, 'bin', null, 'bench', null, 'news'], was = new Map<Prop, number[]>();
+    furniture.fuelOf = (p) => (p.slot >= 0 && this.slotProp[p.slot] === p ? fuels[this.slotKind[p.slot]] : null);
+    furniture.char = (p, on) => {
+      if (!furniture.fuelOf(p)) return;
+      const mesh = this.furn[this.slotKind[p.slot]].meshAt(p.x, p.z), ic = mesh?.instanceColor;
+      if (!mesh || !ic) return;
+      const c = ic.array as Float32Array, o = this.slotIdx[p.slot] * 3;
+      if (on && !was.has(p)) { was.set(p, [c[o], c[o + 1], c[o + 2]]); for (let k = 0; k < 3; k++) c[o + k] *= CHAR[k]; }
+      else if (!on) { const w = was.get(p); if (!w) return; was.delete(p); c[o] = w[0]; c[o + 1] = w[1]; c[o + 2] = w[2]; }
+      else return;
+      // The matrix is sent too: PropField refills when a source's matrix version moves.
+      rewrote(mesh, true);
+    };
 
     const earlier = game.col.onBreak;
     game.col.onBreak = (p, vx, vz, quiet) => {

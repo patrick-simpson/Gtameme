@@ -35,6 +35,13 @@
 // (fx/particles.ts FireHandle.battery), heats harder and farther, takes BOLT_DOUSE times the water, lingers longer as a
 // wreck, and the first time the crew puts it out it only seems out: it hisses a few seconds and goes up again. The second
 // time the crew knows, and stays on it longer.
+// BURNING PROPS (Dec 9, unit 2). Litter bins, benches and newspaper boxes (world/ground.ts `furniture`) warm beside any fire
+// (a blaze, burning grass, a burning car): a few seconds within PROP_REACH of one and they catch, and a blast beside one
+// lights it at once; a prop so lit throws embers that light the next one down the kerb (EMBER_REACH), and no farther. Each burns a while (PROP_BURN), smokes, warms the cars and props beside it in turn,
+// is called in and doused like any blaze, and is left CHARRED (its instance colour turned to soot, near and far models
+// alike) until the council quietly replaces it CHAR_LAST seconds later, out of sight. Inside MAX_BLAZES, at most MAX_PROPS
+// at once. igniteAt() is the door for the fire weapons (Molotov, flamethrower): props, grass and cars at a spot. Host-run
+// like the rest; a guest sees no prop fires (no new frame).
 // Who decides: the browser that counts the car. The host (or a browser alone) for the town's cars; a guest for its own car
 // (crash, overheat, and the heat of the burning cars it is shown). A shown car (v.shared, or another player's) is never lit
 // here, so nothing is lit twice; its health travels as before.
@@ -47,6 +54,8 @@ import type { FireHandle } from '../fx/particles';
 import { groundAt, isWater, setGroundHint, streetSurface, type RoadEdge } from '../world/plan';
 import { Beacons } from './policeAir';
 import { KINDS, SPECS } from '../ent/vehicleSpecs';
+import { furniture, type Fuel } from '../world/ground';
+import type { Prop } from '../world/collide';
 
 /** The weapons' own line: under this a car is alight. */
 const BURN_AT = 20;
@@ -91,8 +100,42 @@ const BOLT_SCALE = 1.9, BOLT_HEAT_R = 7.5, BOLT_HEAT_RATE = 2.2, BOLT_DOUSE = 6,
 /** Seconds a doused Bolt hisses before it goes up again; the second time the crew stays this much longer. */
 const RELIGHT_MIN = 6, RELIGHT_SPAN = 5, RELIGHT_MORE = 1.4;
 
+/** Burning props: seconds each burns if nobody comes, its flame size, and how high the flames stand off the pavement. */
+const PROP_BURN: Record<Fuel, number> = { bin: 40, bench: 55, news: 30 };
+const PROP_SCALE: Record<Fuel, number> = { bin: 0.55, bench: 0.7, news: 0.45 };
+const PROP_Y: Record<Fuel, number> = { bin: 0.55, bench: 0.35, news: 0.5 };
+/** Seconds of water a burning prop takes; it warms cars at this share of a wreck's rate. */
+const DOUSE_PROP = 2, PROP_HEAT = 0.5;
+/** A prop within this gap (m) of a fire warms; PROP_CATCH seconds of heat at no gap and it catches (farther, slower). */
+const PROP_REACH = 3, PROP_CATCH = 4;
+/**
+ * A burning prop throws embers on the wind: the next bin or bench down the kerb (they stand 7 m and more apart) warms
+ * within this gap, at EMBER_K of the rate, and catches in some 12-20 s. Only a prop lit by a car, grass, a blast or a
+ * weapon throws them (gen 1), so a kerb burns two props deep from any one fire, never the whole street.
+ */
+const EMBER_REACH = 8, EMBER_K = 0.6;
+/** Props alight at once, within MAX_BLAZES. */
+const MAX_PROPS = 3;
+/** A charred prop is put right after this long (seconds), once nobody is looking. */
+const CHAR_LAST = 900;
+
 /** Set by the FireDept: is the fire cap reached? (ent/weapons.ts asks tankHit, which asks this.) */
 let capFull = (): boolean => false;
+/** Set by the FireDept: igniteAt's worker. */
+let igniteHook: ((x: number, z: number, radius: number, o: IgniteOpts) => number) | null = null;
+
+/** What igniteAt also does besides lighting the props: heat the cars (health taken off, at no gap), light the grass. */
+export interface IgniteOpts { cars?: number; grass?: boolean }
+
+/**
+ * Fire at a spot, for the fire weapons (Molotov splash, flamethrower stream) and blasts: every bin, bench and news box
+ * within `radius` m (of its edge) catches at once; with o.cars, each car within it loses that much health (so a few
+ * calls light it by the weapons' rules); with o.grass, dry ground there (off the road, out of the water) catches. All
+ * inside the fire caps, host or lone browser only (a guest gets 0). Returns how many props and grass fires it lit.
+ */
+export function igniteAt(x: number, z: number, radius: number, o: IgniteOpts = {}): number {
+  return igniteHook ? igniteHook(x, z, radius, o) : 0;
+}
 
 /**
  * ent/weapons.ts: a round hit car v at (hx, hy, hz); r is a 0..1 roll. True if it went into the fuel tank and lit it (the
@@ -106,7 +149,7 @@ export function tankHit(v: Vehicle, hx: number, hy: number, hz: number, r: numbe
 
 type Why = 'crash' | 'fall' | 'tank' | 'overheat' | 'heat';
 
-type BlazeKind = 'wreck' | 'grass';
+type BlazeKind = 'wreck' | 'grass' | 'prop';
 interface Blaze {
   kind: BlazeKind; x: number; y: number; z: number; v: Vehicle | null; fire: FireHandle;
   life: number; age: number; water: number; gen: number; sparkT: number; truck: Truck | null;
@@ -118,6 +161,8 @@ interface Blaze {
   smoulder: number;
   /** Times it has gone up again. */
   relit: number;
+  /** A burning bin, bench or news box (kind 'prop'): charred when it goes out. */
+  prop: Prop | null;
 }
 interface Hose { p: Person; dx: number; dz: number; on: boolean }
 interface Truck {
@@ -142,7 +187,13 @@ export class FireDept {
   readonly stats = {
     lit: 0, spread: 0, grass: 0, dispatched: 0, arrived: 0, doused: 0, saved: 0, gone: 0,
     crash: 0, fall: 0, tank: 0, overheat: 0, heat: 0, smoke: 0, relit: 0, seemsOut: 0,
+    props: 0, propSpread: 0, propBlast: 0, propDoused: 0, charred: 0, restored: 0,
   };
+  /** Props warming beside a fire: seconds of heat so far, and when last warmed. */
+  private readonly propHeat = new Map<Prop, { h: number; t: number }>();
+  /** Props burnt out, and when. */
+  private readonly charred = new Map<Prop, number>();
+  private charT = 0;
   /** Overheating, per car: seconds driven hard (cools when eased off). */
   private readonly hot = new WeakMap<Vehicle, number>();
   /** Guest: when a shown wreck was first seen (it is taken to burn a while). */
@@ -168,6 +219,7 @@ export class FireDept {
     this.drops.count = 0; this.drops.frustumCulled = false;
     game.scene.add(this.drops);
     capFull = () => this.full();
+    igniteHook = (x, z, r, o) => this.igniteAt(x, z, r, o);
     game.on('impact', (e) => this.onImpact(e.vehicle, e.speed, e.other, e.x, e.z));
   }
 
@@ -314,6 +366,8 @@ export class FireDept {
     if (this.dressed.size) this.undress();
     this.scan(dt);
     this.spread(dt);
+    this.warmProps(dt);
+    this.restoreChars(dt);
     this.overheat(dt);
     this.burn(dt);
     this.dispatch();
@@ -343,7 +397,7 @@ export class FireDept {
     const b: Blaze = {
       kind, x, y, z, v, fire: this.game.fx.emitters.fire(x, y + (v ? 0.9 : 0.15), z, base),
       life: kind === 'grass' ? GRASS_BURN : WRECK_BURN * (bat ? BOLT_LIFE : 1), age: 0, water: 0, gen, sparkT: 3 + this.rng.next() * 3, truck: null,
-      battery: bat, need: kind === 'grass' ? DOUSE_GRASS : DOUSE_WRECK * (bat ? BOLT_DOUSE : 1), base, smoulder: 0, relit: 0,
+      battery: bat, need: kind === 'grass' ? DOUSE_GRASS : DOUSE_WRECK * (bat ? BOLT_DOUSE : 1), base, smoulder: 0, relit: 0, prop: null,
     };
     b.fire.battery = bat ? 1 : 0;
     this.blazes.push(b);
@@ -351,18 +405,118 @@ export class FireDept {
     return b;
   }
 
+  // ── Burning props ──────────────────────────────────────────────────────────
+
+  private propsAlight(): number { let n = 0; for (const b of this.blazes) if (b.kind === 'prop') n++; return n; }
+  private propBurning(p: Prop): boolean { for (const b of this.blazes) if (b.prop === p) return true; return false; }
+
+  /** Can this prop catch now? (It burns, is standing, not burnt already, not alight, and there is room.) */
+  private canCatch(p: Prop): Fuel | null {
+    const f = furniture.fuelOf(p);
+    if (!f || !p.alive || this.charred.has(p) || this.propBurning(p)) return null;
+    if (this.propsAlight() >= MAX_PROPS || this.full()) return null;
+    return f;
+  }
+
+  /** Light a bin, bench or news box (gen 2: lit by another prop's embers, throws none). For the tests too. */
+  lightProp(p: Prop, gen = 1): Blaze | null {
+    const f = this.canCatch(p);
+    if (!f) return null;
+    const y = groundAt(p.x, p.z);
+    const b: Blaze = {
+      kind: 'prop', x: p.x, y, z: p.z, v: null, fire: this.game.fx.emitters.fire(p.x, y + PROP_Y[f], p.z, PROP_SCALE[f]),
+      life: PROP_BURN[f] * (0.85 + this.rng.next() * 0.3), age: 0, water: 0, gen, sparkT: 5 + this.rng.next() * 4, truck: null,
+      battery: false, need: DOUSE_PROP, base: PROP_SCALE[f], smoulder: 0, relit: 0, prop: p,
+    };
+    b.fire.battery = 0;
+    this.blazes.push(b);
+    this.propHeat.delete(p);
+    this.stats.props++;
+    return b;
+  }
+
+  /** Every fire warms the props beside it; a few seconds of it and they catch. Props nobody warms cool off. */
+  private warmProps(dt: number): void {
+    const now = this.game.time, col = this.game.col;
+    const src = (x: number, z: number, r: number, k: number, reach: number, gen: number): void => {
+      col.forProps(x, z, r + reach + 0.6, (p) => {
+        if (!furniture.fuelOf(p) || this.charred.has(p) || this.propBurning(p)) return;
+        const gap = Math.hypot(p.x - x, p.z - z) - r - p.r;
+        if (gap >= reach) return;
+        let e = this.propHeat.get(p);
+        if (!e) this.propHeat.set(p, (e = { h: 0, t: now }));
+        e.t = now;
+        e.h += dt * k * (gap < 0 ? 1.6 : 1 - (gap / reach) * 0.7);
+        if (e.h >= PROP_CATCH && this.lightProp(p, gen)) this.stats.propSpread++;
+        else if (e.h >= PROP_CATCH) e.h = PROP_CATCH;
+      });
+    };
+    for (const b of this.blazes) {
+      if (b.water > 0.01 || b.smoulder > 0) continue;
+      if (b.kind === 'prop') { if (b.gen < 2) src(b.x, b.z, 0.5, EMBER_K, EMBER_REACH, 2); }
+      else src(b.x, b.z, b.kind === 'grass' ? 1.2 : 2.2, b.battery ? 1.8 : 1, PROP_REACH, 1);
+    }
+    for (const v of this.game.vehicles.list) if (!v.wreck && !v.sunk && v.health < BURN_AT && !v.shared) src(v.x, v.z, 2, v.spec.kind === 'bolt' ? 1.8 : 1, PROP_REACH, 1);
+    for (const [p, e] of this.propHeat) if (e.t !== now && (e.h -= dt * 0.5) <= 0) this.propHeat.delete(p);
+  }
+
+  /** Burnt out (or put out): the prop is left charred, and in a long while, out of sight, it is put right. */
+  private char(p: Prop): void {
+    if (this.charred.has(p)) return;
+    this.charred.set(p, this.game.time);
+    furniture.char(p, true);
+    this.stats.charred++;
+  }
+
+  private restoreChars(dt: number): void {
+    if ((this.charT -= dt) > 0 || !this.charred.size) return;
+    this.charT = 2;
+    const now = this.game.time;
+    for (const [p, t] of this.charred) {
+      if (now - t < CHAR_LAST || this.inView(p.x, p.z)) continue;
+      this.charred.delete(p);
+      furniture.char(p, false);
+      this.stats.restored++;
+    }
+  }
+
+  /** igniteAt()'s worker. */
+  igniteAt(x: number, z: number, radius: number, o: IgniteOpts = {}): number {
+    const g = this.game;
+    if (this.guest() || (g.state !== 'play' && g.state !== 'paused')) return 0;
+    let n = 0;
+    g.col.forProps(x, z, radius + 1, (p) => {
+      if (Math.hypot(p.x - x, p.z - z) - p.r < radius && this.lightProp(p)) { n++; this.stats.propBlast++; }
+    });
+    if (o.cars && o.cars > 0) {
+      for (const v of g.vehicles.list) {
+        if (v.wreck || v.sunk || v.shared || v.health < BURN_AT || this.isTruck(v) || !this.mine(v)) continue;
+        if (Math.hypot(v.x - x, v.z - z) - v.hw > radius) continue;
+        const was = v.health;
+        v.health = Math.max(0, v.health - o.cars);
+        if (v.health < BURN_AT) { v.health = was; if (!this.ignite(v, 'heat')) v.health = BURN_AT; }
+      }
+    }
+    if (o.grass && this.dry() && !isWater(x, z) && (!g.plan.streets || g.plan.streets.clearOfRoads(x, z, 1.5))) {
+      let grass = 0, close = false;
+      for (const b of this.blazes) { if (b.kind === 'grass') grass++; if (b.kind !== 'prop' && Math.hypot(b.x - x, b.z - z) < 3) close = true; }
+      if (!close && grass < MAX_GRASS && !this.full() && this.light('grass', x, z, null, 1)) n++;
+    }
+    return n;
+  }
+
   /** Every fire warms the parked cars beside it. */
   private spread(dt: number): void {
     const list = this.game.vehicles.list;
     if (this.burning() >= MAX_BLAZES) return;
     // Any car, moving or parked, the player's too (not the engines: they came to put it out).
-    const heat = (x: number, z: number, r: number, self: Vehicle | null, bolt: boolean): void => {
+    const heat = (x: number, z: number, r: number, self: Vehicle | null, bolt: boolean, k = 1): void => {
       for (const o of list) {
         if (o === self || o.wreck || o.sunk || o.shared || o.health < BURN_AT || this.isTruck(o)) continue;
-        this.warm(o, x, z, r, bolt ? BOLT_HEAT_R : HEAT_R, HEAT_RATE * (bolt ? BOLT_HEAT_RATE : 1), dt);
+        this.warm(o, x, z, r, bolt ? BOLT_HEAT_R : HEAT_R, HEAT_RATE * k * (bolt ? BOLT_HEAT_RATE : 1), dt);
       }
     };
-    for (const b of this.blazes) if (b.water <= 0.01 && b.smoulder <= 0) heat(b.x, b.z, b.kind === 'grass' ? 1.2 : 2.2, b.v, b.battery);
+    for (const b of this.blazes) if (b.water <= 0.01 && b.smoulder <= 0) heat(b.x, b.z, b.kind === 'grass' ? 1.2 : b.kind === 'prop' ? 0.5 : 2.2, b.v, b.battery, b.kind === 'prop' ? PROP_HEAT : 1);
     for (const v of list) if (!v.wreck && !v.sunk && v.health < BURN_AT && !v.shared) heat(v.x, v.z, 2, v, v.spec.kind === 'bolt');
   }
 
@@ -411,7 +565,7 @@ export class FireDept {
       // Dry weather: the grass beside it catches now and then.
       if (dry && b.water <= 0 && (b.sparkT -= dt) <= 0) {
         b.sparkT = 4 + this.rng.next() * 4;
-        if (b.gen < 3 && this.rng.next() < 0.45) this.catchGrass(b);
+        if (b.gen < 3 && this.rng.next() < (b.kind === 'prop' ? 0.2 : 0.45)) this.catchGrass(b);
       }
     }
   }
@@ -440,6 +594,7 @@ export class FireDept {
     const b = this.blazes[i];
     b.fire.stop();
     this.blazes.splice(i, 1);
+    if (b.prop) { this.char(b.prop); if (doused) this.stats.propDoused++; }
     if (doused) {
       this.stats.doused++;
       this.game.fx.emitters.splash(b.x, b.z, true);
@@ -928,15 +1083,26 @@ export class FireDept {
     if (t.stuck > 1.4) { t.stuck = 0; t.rev = 1.3; }
   }
 
+  /** For the tests: the props that burn within r of (x, z), with what they burn as, and whether alight, charred or warming. */
+  propsNear(x: number, z: number, r: number): { p: Prop; fuel: Fuel; x: number; z: number; burning: boolean; charred: boolean; heat: number }[] {
+    const out: { p: Prop; fuel: Fuel; x: number; z: number; burning: boolean; charred: boolean; heat: number }[] = [];
+    this.game.col.forProps(x, z, r, (p) => {
+      const f = furniture.fuelOf(p);
+      if (f && Math.hypot(p.x - x, p.z - z) < r) out.push({ p, fuel: f, x: p.x, z: p.z, burning: this.propBurning(p), charred: this.charred.has(p), heat: +(this.propHeat.get(p)?.h ?? 0).toFixed(2) });
+    });
+    return out;
+  }
+
   /** For the tests: ent/weapons.ts's fuel-tank question. */
   readonly tankHit = tankHit;
 
   /** For the tests. */
-  info(): { blazes: { kind: string; x: number; z: number; water: number; age: number; battery: boolean; need: number; smoulder: number; relit: number; scale: number }[]; trucks: { state: string; x: number; z: number; crew: number; spraying: number; d: number }[]; stats: FireDept['stats'] } {
+  info(): { blazes: { kind: string; x: number; z: number; water: number; age: number; battery: boolean; need: number; smoulder: number; relit: number; scale: number; fuel: Fuel | null; life: number }[]; trucks: { state: string; x: number; z: number; crew: number; spraying: number; d: number }[]; stats: FireDept['stats'] } {
     return {
       blazes: this.blazes.map((b) => ({
         kind: b.kind, x: +b.x.toFixed(1), z: +b.z.toFixed(1), water: +b.water.toFixed(2), age: +b.age.toFixed(1),
         battery: b.battery, need: +b.need.toFixed(1), smoulder: +b.smoulder.toFixed(1), relit: b.relit, scale: +b.fire.scale.toFixed(2),
+        fuel: b.prop ? furniture.fuelOf(b.prop) : null, life: +b.life.toFixed(1),
       })),
       trucks: this.trucks.map((t) => ({
         state: t.state, x: +t.v.x.toFixed(1), z: +t.v.z.toFixed(1), crew: t.crew.length, spraying: t.crew.filter((c) => c.on).length,

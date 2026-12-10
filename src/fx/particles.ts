@@ -14,6 +14,11 @@
 // smoke thins from its edges and holes instead of ghosting out evenly), and a
 // soft fade against scene depth where the post pipeline has a depth texture.
 //
+// Flames (Dec 9, fire part two): the atlas's lower half is a flipbook of a real fire, simulated and rendered in Blender
+// (tools/blender/flames.py -> public/textures/flames.webp, eight 128 px frames). Once it has loaded, every fire's tongues
+// are upright frames of it, each starting on a random frame and playing through its short life, tinted orange for
+// petrol and white-blue for a battery; until then (or if the file is missing) they are the painted puffs as before.
+//
 // The depth texture read is last frame's: the scene target is multisampled,
 // so while this frame is being drawn the texture still holds the previous
 // resolve. That is one frame stale, harmless for a fade a quarter-meter wide,
@@ -27,11 +32,15 @@ import type { Vehicle } from '../core/api';
 import type { Prop } from '../world/collide';
 import { BRIDGE, WATER_Y, groundAt, terrainAt } from '../world/plan';
 import { clamp, clamp01, noise2 } from '../core/util';
+import { assets } from '../core/assets';
 
 // ── Atlas ────────────────────────────────────────────────────────────────────
 
-const CELL = 128, COLS = 4, ROWS = 2;
+const CELL = 128, COLS = 4, ROWS = 4;
 const C_DOT = 4, C_CHIP = 5, C_RING = 6, C_SPARK = 7;
+/** The flame flipbook: FLAME_N frames from cell C_FLAME on (rows 2 and 3), from FLAME_FILE. */
+const C_FLAME = 8, FLAME_N = 8;
+const FLAME_FILE = 'textures/flames.webp';
 
 const sstep = (a: number, b: number, v: number): number => { const t = clamp01((v - a) / (b - a)); return t * t * (3 - 2 * t); };
 const fbm = (x: number, y: number): number => (noise2(x, y) + 0.5 * noise2(x * 2.03 + 7.1, y * 2.03 + 3.7) + 0.25 * noise2(x * 4.1 + 1.3, y * 4.1 + 9.2)) / 1.75;
@@ -48,7 +57,7 @@ function paintAtlas(): THREE.CanvasTexture {
   // Chip outline: an uneven pentagon, as radius per corner.
   const chipR = [0.78, 0.5, 0.86, 0.58, 0.7];
 
-  for (let cell = 0; cell < COLS * ROWS; cell++) {
+  for (let cell = 0; cell < C_FLAME; cell++) {
     const ox = (cell % COLS) * CELL, oy = Math.floor(cell / COLS) * CELL;
     // Puffs: a handful of overlapping lobes, broken up by noise.
     const bx: number[] = [], by: number[] = [], br: number[] = [];
@@ -232,6 +241,8 @@ class Pool {
   readonly streak: Float32Array;
   readonly flat: Float32Array;
   readonly erode: Float32Array;
+  /** Flipbook frames played over the particle's life (0: a still cell). Its cell is then the frame it starts on. */
+  readonly anim: Float32Array;
 
   readonly aPos: THREE.InstancedBufferAttribute;
   readonly aCol: THREE.InstancedBufferAttribute;
@@ -246,7 +257,7 @@ class Pool {
     this.age = f(); this.life = f(); this.s0 = f(); this.s1 = f(); this.rot = f(); this.rotV = f();
     this.r = f(); this.g = f(); this.b = f(); this.a = f();
     this.drag = f(); this.grav = f(); this.wind = f(); this.floor = f(); this.bounce = new Int8Array(cap);
-    this.cell = f(); this.heat = f(); this.heatT = f(); this.fin = f(); this.fadeK = f(); this.streak = f(); this.flat = f(); this.erode = f();
+    this.cell = f(); this.heat = f(); this.heatT = f(); this.fin = f(); this.fadeK = f(); this.streak = f(); this.flat = f(); this.erode = f(); this.anim = f();
 
     const quad = new THREE.PlaneGeometry(1, 1);
     this.geo.index = quad.index;
@@ -278,14 +289,14 @@ class Pool {
     this.r[i] = r; this.g[i] = g; this.b[i] = b; this.a[i] = a;
     this.drag[i] = 0; this.grav[i] = 0; this.wind[i] = 0; this.floor[i] = 0; this.bounce[i] = NO_FLOOR;
     this.cell[i] = (Math.random() * 4) | 0; this.heat[i] = 0; this.heatT[i] = 1; this.fin[i] = 0; this.fadeK[i] = 1;
-    this.streak[i] = 0; this.flat[i] = 0; this.erode[i] = 0;
+    this.streak[i] = 0; this.flat[i] = 0; this.erode[i] = 0; this.anim[i] = 0;
     return i;
   }
 
   /** Integrate, retire, and pack the living into the instance buffers, oldest first so newer smoke draws over older. */
   step(dt: number, wx: number, wz: number): void {
     if (this.live === 0) { if (this.mesh.visible) { this.mesh.visible = false; this.geo.instanceCount = 0; } return; }
-    const { px, py, pz, vx, vy, vz, age, life, s0, s1, rot, rotV, r, g, b, a, drag, grav, wind, floor, bounce, cell, heat, heatT, fin, fadeK, streak, flat, erode, cap } = this;
+    const { px, py, pz, vx, vy, vz, age, life, s0, s1, rot, rotV, r, g, b, a, drag, grav, wind, floor, bounce, cell, heat, heatT, fin, fadeK, streak, flat, erode, anim, cap } = this;
     const oP = this.aPos.array as Float32Array, oC = this.aCol.array as Float32Array, oV = this.aVel.array as Float32Array, oM = this.aMisc.array as Float32Array;
     let n = 0, i = this.head;
     for (let k = 0; k < cap; k++, i = i + 1 === cap ? 0 : i + 1) {
@@ -317,7 +328,8 @@ class Pool {
       oP[o] = X; oP[o + 1] = Y; oP[o + 2] = Z; oP[o + 3] = s0[i] + (s1[i] - s0[i]) * (1 - u * u);
       oC[o] = r[i]; oC[o + 1] = g[i]; oC[o + 2] = b[i]; oC[o + 3] = al;
       oV[o] = x * st; oV[o + 1] = y * st; oV[o + 2] = z * st; oV[o + 3] = ro;
-      oM[o] = cell[i]; oM[o + 1] = heat[i] * hk * hk; oM[o + 2] = t * erode[i]; oM[o + 3] = flat[i];
+      const fn = anim[i];
+      oM[o] = fn > 0 ? C_FLAME + ((cell[i] - C_FLAME + Math.floor(t * fn)) % fn) : cell[i]; oM[o + 1] = heat[i] * hk * hk; oM[o + 2] = t * erode[i]; oM[o + 3] = flat[i];
       n++;
     }
     this.geo.instanceCount = n;
@@ -355,6 +367,8 @@ export class Fx {
   private readonly cars = new WeakMap<Vehicle, CarFx>();
   private readonly geysers: Geyser[] = [];
   private readonly fires: FireSlot[] = [];
+  /** The flame flipbook has loaded into the atlas. */
+  private flames = false;
   private readonly tmpC = new THREE.Color();
   private readonly low: boolean;
   /** 0..1 share of the full emission rates this quality tier can afford. */
@@ -401,6 +415,7 @@ export class Fx {
     const soft = !this.low && game.post !== null;
 
     const atlas = paintAtlas();
+    this.loadFlames(atlas);
     this.uni = {
       ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog),
       map: { value: atlas }, tDepth: { value: null }, uRes: { value: new THREE.Vector2(1, 1) }, uNearFar: { value: new THREE.Vector2(0.4, 4000) },
@@ -452,6 +467,38 @@ export class Fx {
     game.on('impact', (e) => this.onImpact(e.vehicle, e.speed, e.x, e.z));
     game.on('propBreak', (e) => this.onPropBreak(e.prop, e.vx, e.vz));
     game.on('splash', (e) => this.splash(e.x, e.z, e.big));
+  }
+
+  /** The Blender flame flipbook into the atlas's lower half (rows stored upright in the file; the atlas wants them flipped). */
+  private loadFlames(atlas: THREE.CanvasTexture): void {
+    if (typeof createImageBitmap !== 'function') return;
+    assets.blob(FLAME_FILE).then(async (b) => {
+      if (!b || !b.type.startsWith('image/')) return;
+      const img = await createImageBitmap(b);
+      const cv = atlas.image as HTMLCanvasElement, ctx = cv.getContext('2d')!;
+      const w = CELL * COLS;
+      for (let r = 0; r < 2; r++) {
+        ctx.save();
+        ctx.translate(0, (2 + r) * CELL + CELL);
+        ctx.scale(1, -1);
+        ctx.drawImage(img, 0, (r * img.height) / 2, img.width, img.height / 2, 0, 0, w, CELL);
+        ctx.restore();
+      }
+      img.close?.();
+      atlas.needsUpdate = true;
+      this.flames = true;
+    }).catch((e) => console.warn(FLAME_FILE + ' did not load; flames stay painted puffs', e));
+  }
+
+  /** Has the flame flipbook loaded (tools/fire tests)? */
+  get flipbook(): boolean { return this.flames; }
+
+  /** Make tongue i of pool P a flipbook flame: upright, a random first frame, a little taller than the puff it replaces. */
+  private flame(P: Pool, i: number): void {
+    if (!this.flames) return;
+    P.anim[i] = FLAME_N; P.cell[i] = C_FLAME + ((Math.random() * FLAME_N) | 0);
+    P.rot[i] = sym() * 0.12; P.rotV[i] = 0; P.streak[i] = 0; P.erode[i] = 0.25;
+    P.s0[i] *= 1.25; P.s1[i] = P.s0[i] * 0.7;
   }
 
   /** Particles alive right now, both pools. */
@@ -860,12 +907,14 @@ export class Fx {
         const i = B.add(f.x + sym() * 0.6 * k, f.y - 0.2 * k + rnd() * 0.3 * k, f.z + sym() * 0.6 * k, sym() * 0.5, (2.6 + rnd() * 2.4) * k, sym() * 0.5,
           0.35 + rnd() * 0.3, (0.7 + rnd() * 0.4) * k, 0.2 * k, 0.55 * hot, 1.05 * hot, 2.7 * hot, 0.7);
         B.grav[i] = -3; B.drag[i] = 0.8; B.wind[i] = 1; B.fin[i] = 0.05; B.erode[i] = 0.5; B.rotV[i] = 0; B.streak[i] = 0.06;
+        this.flame(B, i);
       } else if (pick < 0.7) {
         // Flame: tongues that rise fast, narrow and go out.
         const hot = 0.7 + rnd() * 0.6;
         const i = B.add(f.x + sym() * 0.45 * k, f.y + rnd() * 0.25 * k, f.z + sym() * 0.45 * k, sym() * 0.4, (1.8 + rnd() * 1.8) * k, sym() * 0.4,
           0.45 + rnd() * 0.4, (0.85 + rnd() * 0.45) * k, 0.25 * k, 2.3 * hot, 0.72 * hot, 0.06 * hot, 0.6);
         B.grav[i] = -2.5; B.drag[i] = 0.8; B.wind[i] = 1; B.fin[i] = 0.06; B.erode[i] = 0.55; B.rotV[i] = sym() * 2;
+        this.flame(B, i);
       } else if (pick < 0.95) {
         const tone = 0.04 + rnd() * 0.05;
         const i = A.add(f.x + sym() * 0.3 * k, f.y + (0.9 + rnd() * 0.5) * k, f.z + sym() * 0.3 * k, sym() * 0.3, (1.6 + rnd()) * k, sym() * 0.3,
