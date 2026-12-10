@@ -2,8 +2,8 @@
   "_": "The film grade (quality-dec4 unit 9). Read by tools/phone/lut.mjs (bakes public/lut/grade.png) and src/core/look.ts (the low preset's in-material grade uses `day`). Values act on sqrt(linear) after the tone map: contrast = S-curve strength about `pivot`, sat = extra saturation in the midtones, shadow/high = split-tone offsets, lift = what black is raised to (keeps blacks from crushing). Edit here, then run node tools/phone/lut.mjs.",
   "size": 32,
   "order": ["day", "golden", "night", "storm"],
-  "day":     { "contrast": 0.42, "pivot": 0.47, "sat": 0.20,  "shadow": [-0.016, 0.003, 0.026], "high": [0.030, 0.010, -0.026], "lift": [0.016, 0.019, 0.025] },
-  "golden":  { "contrast": 0.48, "pivot": 0.48, "sat": 0.24,  "shadow": [-0.028, 0.006, 0.036], "high": [0.058, 0.018, -0.044], "lift": [0.018, 0.018, 0.026] },
-  "night":   { "contrast": 0.34, "pivot": 0.36, "sat": 0.10,  "shadow": [-0.016, 0.002, 0.036], "high": [0.030, 0.012, -0.014], "lift": [0.020, 0.026, 0.040] },
+  "day":     { "contrast": 0.42, "pivot": 0.47, "sat": 0.06,  "shadow": [-0.016, 0.003, 0.026], "high": [0.030, 0.010, -0.026], "lift": [0.016, 0.019, 0.025] },
+  "golden":  { "contrast": 0.48, "pivot": 0.48, "sat": 0.12,  "shadow": [-0.028, 0.006, 0.036], "high": [0.058, 0.018, -0.044], "lift": [0.018, 0.018, 0.026] },
+  "night":   { "contrast": 0.34, "pivot": 0.36, "sat": 0.04,  "shadow": [-0.016, 0.002, 0.036], "high": [0.030, 0.012, -0.014], "lift": [0.020, 0.026, 0.040] },
   "storm":   { "contrast": 0.26, "pivot": 0.46, "sat": -0.10, "shadow": [-0.010, 0.006, 0.016], "high": [0.004, 0.006, 0.008],  "lift": [0.022, 0.025, 0.028] }
 }

@@ -14,6 +14,7 @@
 // made here and fed hq_lobby (the stand-in lobby glass) and the logo once this file's model is in.
 
 import * as THREE from 'three';
+import { URB, URB_FUNCS } from './urbanDetail';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { Game } from '../core/game';
@@ -129,15 +130,18 @@ function stinkLines(): THREE.Mesh {
 function towerMaterial(level: number): THREE.MeshStandardMaterial {
   const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.82, metalness: 0.05 });
   m.onBeforeCompile = (sh) => {
-    sh.uniforms.uNight = U.uNight;
+    sh.uniforms.uNight = U.uNight; sh.uniforms.uUrbRoom = URB.room; sh.uniforms.uUrbOn = URB.on;
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vSsP;\nvarying vec3 vSsN;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvSsP = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvSsN = normalize(mat3(modelMatrix) * objectNormal);');
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', `#include <common>
         uniform float uNight;
+        uniform float uUrbRoom;
+        uniform float uUrbOn;
         varying vec3 vSsP;
         varying vec3 vSsN;
+        ${URB_FUNCS}
         float ssHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }`)
       .replace('#include <color_fragment>', `#include <color_fragment>
         float ssA = 0.0, ssWin = 0.0, ssLobby = 0.0, ssLamp = 0.0, ssMull = 0.0;
@@ -160,7 +164,9 @@ function towerMaterial(level: number): THREE.MeshStandardMaterial {
           diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.085, 0.095, 0.105), ssMull);
         }`)
       .replace('#include <metalnessmap_fragment>', `#include <metalnessmap_fragment>
-        metalnessFactor = mix(metalnessFactor, 0.9, ssWin * (1.0 - ssMull));
+        // Unit 8: a dielectric pane with rooms behind it (urbanDetail.ts), not a blue mirror.
+        metalnessFactor = mix(metalnessFactor, mix(0.9, 0.3, uUrbOn), ssWin * (1.0 - ssMull));
+        diffuseColor.rgb *= 1.0 - 0.85 * uUrbOn * ssWin * (1.0 - ssMull);
         metalnessFactor = mix(metalnessFactor, 0.55, ssLobby);`)
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
         roughnessFactor = mix(roughnessFactor, 0.1, ssWin * (1.0 - ssMull));
@@ -170,7 +176,17 @@ function towerMaterial(level: number): THREE.MeshStandardMaterial {
           // About two offices in five are lit, a little more on the lower floors; some under cool light.
           float lit = step(0.6 - 0.15 * smoothstep(300.0, 40.0, vSsP.y), ssHash(ssCell * 1.7 + 3.1));
           vec3 warm = mix(vec3(1.0, 0.76, 0.46), vec3(0.72, 0.86, 1.0), step(0.72, ssHash(ssCell.yy + vec2(9.0, 2.0))));
-          totalEmissiveRadiance += uNight * (ssWin * (1.0 - ssMull) * lit * warm * 1.3 + ssLobby * vec3(1.0, 0.82, 0.58) * 1.5);
+          vec3 room = vec3(1.0);
+          float ssPane = ssWin * (1.0 - ssMull) * step(abs(vSsN.y), 0.5);
+          if (ssPane * uUrbOn > 0.5) {
+            vec3 N = normalize(vec3(vSsN.x, 0.0, vSsN.z)), T = normalize(cross(vec3(0.0, 1.0, 0.0), N)), V = normalize(vSsP - cameraPosition);
+            vec2 c = vec2(dot(vSsP, T) / 3.0, vSsP.y / 3.8);
+            room = urbInterior(fract(c), floor(c), vec3(dot(V, T) / 3.0, V.y / 3.8, max(1e-3, - dot(V, N)) / 3.3));
+            float fr = 0.04 + 0.96 * pow(1.0 - saturate(- dot(V, N)), 5.0);
+            totalEmissiveRadiance += room * uUrbRoom * (1.0 - fr);
+            room *= 1.4;
+          }
+          totalEmissiveRadiance += uNight * (ssWin * (1.0 - ssMull) * lit * warm * mix(1.3, 0.8, uUrbOn) * room + ssLobby * vec3(1.0, 0.82, 0.58) * 1.5);
           totalEmissiveRadiance += ssLobby * vec3(1.0, 0.85, 0.62) * 0.12;   // the lit lobby shows through by day
           totalEmissiveRadiance += ssLamp * diffuseColor.rgb * mix(0.25, 2.6, uNight);
         }`);

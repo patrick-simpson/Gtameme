@@ -88,6 +88,39 @@ pause card shows it already).
    out of the sight line (in progress with M3).
 5. **A reset button** ("Start over" on the pause card, and hold Backspace) (in
    progress with M3).
+### Photorealism, unit 8: streets and buildings (worn asphalt, slabs, weathered walls, rooms behind the glass, a calmer grade): Dec 10, ET
+
+Builder Opus. What broke the photo most (before pictures): the road, the biggest shape in every frame, was a pale,
+even, freshly-laid grey carpet (sun-faded on purpose, 0.84 tone) with nothing at a glance but the lane paint; the
+sidewalks were spotless; walls were clean flat paint; every window was a flat blue mirror or, at night, a flat white
+card that bloomed (worst on the SpeedScan tower beside Calamity Ave); the grade added saturation (day sat 0.20).
+New `src/world/urbanDetail.ts` (hooked from `world/materials.ts`, medium + high; phones unchanged but the grade) and one
+Blender data sheet `public/textures/detail.webp` (512^2, 215 KB; `tools/blender/streetdetail.py`, window visible, 4D
+noise/Voronoi on a torus so it tiles; `tools/blender/streetdetail-pack.mjs`): aggregate normal + stone albedo + a
+blotch field, read in WORLD space so it breaks the painted repeats. Roads: tone 0.84 -> 0.68, aggregate up close
+(relief on high), a macro tone over tens of metres, repair patches with tar seams (9% of 4 x 6 m blocks), tar-sealed
+crack lines (contours of the blotch field, only where it says cracked), puddles follow the macro field too. Sidewalks:
+tone 0.86, per-slab tone, old stains, dirty joints, the odd weed. Walls (four facade sheets; on high also the plain
+`flat` paint and the shopfront kit): macro tone and rain streaks under the sills, none on tops. Windows (the facade
+sheets' glass, found by metalness; and the SpeedScan tower): interior mapping, a room per 8x8 cell (floor, ceiling,
+back/side walls, furniture band, blinds, curtains) in parallax, glass now dielectric under a fresnel reflection (curtain
+walls keep metal 0.7); lit windows at night light their room instead of a white card; past 120 m a room is one tone.
+Grade (`src/core/lookGrades.json` -> `public/lut/grade.png` via tools/phone/lut.mjs): sat day 0.20 -> 0.06, golden 0.24
+-> 0.12, night 0.10 -> 0.04. A/B switches: `?urb=0` (all of it but the grade), `?urbroom=0`, `?urbflat=0`.
+Cost: draw calls unchanged (507 island, 554 mainland, 326 low; one 512^2 RGBA texture). rafprobe high downtown,
+interleaved A/B (urb=0 vs on, 2+2 rounds after trimming): standing 47.0/46.8 -> 45.0/45.2 fps (~+0.8 ms), moving
+43.9/43.3 -> 42.1/42.0 (~+0.75 ms) on the Iris Xe; `flat`'s weathering ~0.2 ms of it (high only). flipcheck high bad:0.
+Tests: fire/*.mjs (8) --noshots, fx/effects.mjs, net/weapons.mjs ALL PASS; boots errors [] at high, q=low, mainland
+medium, --mobile; tsc clean. No paintbake needed (textures.ts/plan.ts/shopSigns.ts untouched); no .glb changed.
+Pictures scratch/town11/: before_*/after_* (summer, winter, low_phone), cmp_*.png pairs, crops_before_after.png;
+scratch/town11/shots.mjs takes them (--land for the mainland, --xq for flags).
+Owed: the frame-time cost above (about 0.8 ms; a medium-preset trim or a cheaper ground hook would claw it back);
+Main St, civic, riverfront and houses are Blender models with their own materials and got none of this (their windows
+are still flat panes); the kit's shop windows (an atlas) have no rooms; no base grime where a wall meets the pavement
+(only the SSAO); lamps at night still barely pool on the road; wall relief is the painted sheets' own (no brick depth or
+window reveals); world-aligned repair patches suit the island's grid but sit square to the world on the mainland's
+angled streets; phones keep the old roads and panes; the before set's island/winter/phone pictures show the radar.
+
 ### Photorealism, unit 7b: car reflections with parallax, lit lenses, contact shadows, burnt glass on phones: Dec 10, ET
 
 Builder Opus. Shaders and sprites only (no models, textures or draw calls). `src/ent/vehicle.ts`: the high preset's
