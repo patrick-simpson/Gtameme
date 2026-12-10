@@ -73,6 +73,10 @@
       "maxBytes": 1478339,
       "maxTriangles": 31129
     },
+    "flamer.glb": {
+      "maxBytes": 167672,
+      "maxTriangles": 4419
+    },
     "flora2.glb": {
       "maxBytes": 2321031,
       "maxTriangles": 85264

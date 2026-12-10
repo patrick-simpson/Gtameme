@@ -88,6 +88,18 @@ pause card shows it already).
    out of the sight line (in progress with M3).
 5. **A reset button** ("Start over" on the pause card, and hold Backspace) (in
    progress with M3).
+### Fire part two, unit 4: the flamethrower ("Patio Heater"): pushed Dec 10, ET
+
+Builder Opus. New `src/ent/flamer.ts`, `tools/blender/flamer.py` -> `public/models/flamer.glb` (159 KB, 4,290 tris,
+budget entry), slot 6 appended. Forms & Rounds $650 after the Molotov (tank refill $220); crate at the port fuel
+sheds; BADIDEAS. Tank 20 s, 3 spares, 2.2 s swap; HUD fuel gauge. Stream ~8.4 m, <=72 sprites, stops at walls
+(6-segment trace), cars -32 hp/s (~2.8 s to catch), people at once, props/grass 4x/s, brief ground fires (one cap
+slot; setExtraFires now keyed), arson every 1.5 s. Net: Flame event 29 (on/off + aim, <=5/s), protocol unchanged.
+Frame time on/off within noise (high 14.2 vs 14.4 ms; +2 draws; +7 while equipped). Tests: flamer.mjs (19, high +
+low), flamer-net.mjs (7), all earlier fire/net tests PASS.
+Owed: night stream reads as soft glow; others see the wand only when raised and never the back pack; no flamer
+sound; guest/host can disagree where the stream ends; glb could be halved; phone chat key over FIRE (pre-existing).
+
 ### Fire part two, unit 3: the Molotov ("Housewarming Gift"): pushed Dec 10, early ET
 
 Builder Opus. New `src/ent/molotov.ts` (bottle built in code: lathe glass, fuel, label, rag; ~970 tris, 7 draws

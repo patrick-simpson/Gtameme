@@ -14,10 +14,12 @@ import { damageOf, repairDamage } from '../ent/carDamage';
 import type { Markers, Pt } from './script';
 
 /** Rounds per purchase and the price, by weapon slot. Slot 0 is bare hands. */
-const AMMO: { rounds: number; price: number }[] = [{ rounds: 0, price: 0 }, { rounds: 24, price: 60 }, { rounds: 60, price: 120 }, { rounds: 12, price: 90 }, { rounds: 2, price: 400 }, { rounds: 3, price: 150 }];
+const AMMO: { rounds: number; price: number }[] = [{ rounds: 0, price: 0 }, { rounds: 24, price: 60 }, { rounds: 60, price: 120 }, { rounds: 12, price: 90 }, { rounds: 2, price: 400 }, { rounds: 3, price: 150 }, { rounds: 100, price: 220 }];
 /** Dec 9: a first crate of Molotovs (ent/molotov.ts), offered once she has a sidearm. */
 const MOLOTOV_PRICE = 180, MOLOTOV_FIRST = 3;
 const PISTOL_PRICE = 300;
+/** Dec 9: the flamethrower (ent/flamer.ts), a full tank on it, offered once the Molotovs have been. */
+const FLAMER_PRICE = 650;
 
 export class Shops {
   prompt: string | null = null;
@@ -68,12 +70,19 @@ export class Shops {
           if (p.money < MOLOTOV_PRICE) tell(`That is ${money(MOLOTOV_PRICE)}. The counter does not do credit; the counter has met you.`);
           else { p.money -= MOLOTOV_PRICE; w.give('molotov', MOLOTOV_FIRST - 1); w.select(5); hud.toast(`Three ${WEAPONS[5].name}s. The clerk says they are for a very warm housewarming, and winks. Do not wink back.`, 5); }
         }
+      } else if (i === 0 && !w.owned[6]) {
+        this.prompt = `[G] Buy a ${WEAPONS[6].name} (flamethrower, one full tank, pack and hose): ${money(FLAMER_PRICE)}`;
+        if (g.input.eat('interact')) {
+          if (p.money < FLAMER_PRICE) tell(`The ${WEAPONS[6].name} is ${money(FLAMER_PRICE)}. The clerk is already wearing oven gloves. You are not.`);
+          else { p.money -= FLAMER_PRICE; w.give('flamer', 0); w.select(6); hud.toast(`One ${WEAPONS[6].name}. "For the patio," the clerk says, writing PATIO on the form in capitals. Hold Fire to heat things.`, 6); }
+        }
       } else if (i === 0) this.prompt = 'Forms & Rounds: draw the weapon you want rounds for (Q / E).';
       else {
         const spec = WEAPONS[i], a = AMMO[i];
         if (w.spare[i] >= spec.reserve) this.prompt = `Forms & Rounds: the ${spec.name} is carrying all it can.`;
         else {
-          this.prompt = spec.id === 'molotov' ? `[G] ${a.rounds} more ${spec.name}s: ${money(a.price)}` : `[G] ${a.rounds} rounds for the ${spec.name}: ${money(a.price)}`;
+          this.prompt = spec.id === 'molotov' ? `[G] ${a.rounds} more ${spec.name}s: ${money(a.price)}`
+            : spec.id === 'flamer' ? `[G] A tank of fuel for the ${spec.name}: ${money(a.price)}` : `[G] ${a.rounds} rounds for the ${spec.name}: ${money(a.price)}`;
           if (g.input.eat('interact')) {
             if (p.money < a.price) tell(`That is ${money(a.price)}. The counter does not do credit; the counter has met you.`);
             else { p.money -= a.price; w.give(spec.id, a.rounds); }

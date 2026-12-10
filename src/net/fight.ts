@@ -41,7 +41,7 @@ import { isBoatKind } from '../ent/vehicleSpecs';
 import { drawOnce } from '../core/warmup';
 import {
   CarClass, FIRE_HZ, FIRE_MAX_HITS, FIRE_MAX_SHOTS, HELD_MASK, HELD_SHIFT, HitFlag, PlayerEvent, ShotEnd, ToHostKind, VITAL_HZ,
-  decodeBlast, decodeCarShot, decodeFire, decodeRocket, decodeSplash, decodeVital, encodeBlast, encodeCarShot, encodeFire, encodeRocket, encodeSplash, encodeVital, ROCKET_BOTTLE,
+  decodeBlast, decodeCarShot, decodeFire, decodeFlame, encodeFlame, decodeRocket, decodeSplash, decodeVital, encodeBlast, encodeCarShot, encodeFire, encodeRocket, encodeSplash, encodeVital, ROCKET_BOTTLE,
   type FireHit, type FireShot,
 } from './protocol';
 import type { Connection } from './conn';
@@ -87,6 +87,8 @@ export class TownFight implements WeaponsNet {
     rocketsSent: 0, rocketsGot: 0, blastsSent: 0, blastsGot: 0, blastsDone: 0,
     /** Dec 9: Molotovs thrown and broken, sent and heard (and drawn: a splash from out of reach is not). */
     bottlesSent: 0, bottlesGot: 0, splashesSent: 0, splashesGot: 0, splashesDone: 0,
+    /** Dec 9: flamethrower Flame events sent and heard (on/off and the aim; ent/flamer.ts), and their bytes sent. */
+    flamesSent: 0, flameBytesSent: 0, flamesGot: 0,
     vitalsSent: 0, vitalsGot: 0, deaths: 0, kills: 0,
     /** Stage 3, step 4. Blasts sent that named another player as the cause, and blasts heard that named this one. */
     blamesSent: 0, blamesGot: 0,
@@ -229,6 +231,12 @@ export class TownFight implements WeaponsNet {
     if (this.send(encodeSplash(x, y, z, flags))) this.stats.splashesSent++;
   }
 
+  /** Dec 9: the flamethrower's stream on (aimed at x, y, z) or off; ent/flamer.ts keeps it to a few a second. */
+  flame(on: boolean, x: number, y: number, z: number): void {
+    const buf = encodeFlame(on, x, y, z);
+    if (this.send(buf)) { this.stats.flamesSent++; this.stats.flameBytesSent += buf.byteLength; }
+  }
+
   blast(x: number, y: number, z: number, radius: number, damage: number, by: number): void {
     if (this.send(encodeBlast(x, y, z, radius, damage, by))) this.stats.blastsSent++;
     if (by) this.stats.blamesSent++;
@@ -273,6 +281,7 @@ export class TownFight implements WeaponsNet {
     else if (code === PlayerEvent.Blast) this.blasted(buf, now);
     else if (code === PlayerEvent.Vital) this.vital(buf);
     else if (code === PlayerEvent.Splash) this.splashed(buf, now);
+    else if (code === PlayerEvent.Flame) this.flamed(buf, now);
   }
 
   private arm(id: number): Arm {
@@ -343,7 +352,7 @@ export class TownFight implements WeaponsNet {
     const fist = (h.flags & HitFlag.Fist) !== 0, car = (h.flags & HitFlag.Car) !== 0;
     // (A rocket has no rounds that find people: it goes off, and that is a Blast.)
     // (Nor has a bottle: it breaks, and that is a Splash. Slots past the table are nobody's weapon.)
-    if (!w || w.id === 'launcher' || w.id === 'molotov' || fist !== (slot === 0) || (fist && car)) return this.refuse('no such blow');
+    if (!w || w.id === 'launcher' || w.id === 'molotov' || w.id === 'flamer' || fist !== (slot === 0) || (fist && car)) return this.refuse('no such blow');
     if (p.health <= 0) return this.refuse('already down');
     // In the pause menu nobody can touch her (stage 4, step 5); the moment she is back, they can.
     if (this.game.state === 'paused') return this.refuse('paused');
@@ -465,6 +474,21 @@ export class TownFight implements WeaponsNet {
     st.splashesDone++;
     const hp = this.game.player.health;
     this.game.player.weapons.molotov.remoteSplash(m.id, m.x, m.y, m.z, m.flags);
+    if (this.game.player.health < hp) { this.hurtBy = m.id; this.hurtAt = now; this.vitalDue = true; }
+  }
+
+  /** Another player's flamethrower: drawn here from their body as shown; what it does here is this browser's (ent/flamer.ts). */
+  private flamed(buf: ArrayBuffer, now: number): void {
+    const m = decodeFlame(buf);
+    if (!m) return;
+    const r = this.remotes.get(m.id);
+    if (!r) return;
+    this.stats.flamesGot++;
+    const body = r.body;
+    // Their own stream, so from where they stand: an aim point far from them is nobody's.
+    if (m.on && (!r.seen || !body || r.kind !== null || Math.hypot(m.x - body.x, m.z - body.z) > 20)) return;
+    const hp = this.game.player.health;
+    this.game.player.weapons.flamer.remote(m.id, m.on, m.x, m.y, m.z, body);
     if (this.game.player.health < hp) { this.hurtBy = m.id; this.hurtAt = now; this.vitalDue = true; }
   }
 
@@ -653,6 +677,7 @@ export class TownFight implements WeaponsNet {
     const a = this.arms.get(id);
     if (a) { this.dropArm(a); this.arms.delete(id); }
     this.budgets.delete(id); this.carBudgets.delete(id); this.blastBudgets.delete(id);
+    this.game.player.weapons.flamer.dropped(id);
     for (const f of this.flights) if (f.live && f.from === id) { f.live = false; f.mesh.visible = false; }
   }
   clear(): void {

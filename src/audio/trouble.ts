@@ -266,7 +266,7 @@ export function fireBed(r: Rig): void {
 interface PoliceLike { units: { v: Vehicle; state: string }[]; heli: { x: number; y: number; z: number; present: boolean } }
 interface SirenSlot { v: Vehicle; s: Siren; g: GainNode; pan: StereoPannerNode }
 /** How hard each weapon is played: the recipes are written to one scale, and this is the balance between them. */
-export const GUN_LEVEL: Record<WeaponId, number> = { fists: 1, pistol: 1.5, smg: 1.25, shotgun: 1, launcher: 1, molotov: 0.7 };
+export const GUN_LEVEL: Record<WeaponId, number> = { fists: 1, pistol: 1.5, smg: 1.25, shotgun: 1, launcher: 1, molotov: 0.7, flamer: 0.5 };
 const BURN_AT = 20;
 
 export class TroubleSounds {

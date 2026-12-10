@@ -124,9 +124,11 @@ let capFull = (): boolean => false;
 /** Set by the FireDept: igniteAt's worker. */
 let igniteHook: ((x: number, z: number, radius: number, o: IgniteOpts) => number) | null = null;
 
-/** Fires that live elsewhere but count toward MAX_BLAZES: the Molotov's burning pools (ent/molotov.ts). */
-let extraFires = (): number => 0;
-export function setExtraFires(fn: () => number): void { extraFires = fn; }
+/** Fires that live elsewhere but count toward MAX_BLAZES: the Molotov's burning pools (ent/molotov.ts), the flamethrower's
+ *  brief fires where its stream lands (ent/flamer.ts). One counter per key (a second call with a key replaces it). */
+const extras = new Map<string, () => number>();
+const extraFires = (): number => { let n = 0; for (const f of extras.values()) n += f(); return n; };
+export function setExtraFires(fn: () => number, key = 'molotov'): void { extras.set(key, fn); }
 /** Is the fire cap reached? (ent/molotov.ts asks before a pool is lit.) */
 export function fireCapFull(): boolean { return capFull(); }
 

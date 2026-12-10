@@ -30,8 +30,9 @@ import { waterLevelAt } from '../world/mainland';
 import type { Aimable } from './character';
 import { kid } from '../core/kid';
 import { Molotovs, makeBottleGun } from './molotov';
+import { Flamer, WAND_LEN, makeFlamerGun } from './flamer';
 
-export type WeaponId = 'fists' | 'pistol' | 'smg' | 'shotgun' | 'launcher' | 'molotov';
+export type WeaponId = 'fists' | 'pistol' | 'smg' | 'shotgun' | 'launcher' | 'molotov' | 'flamer';
 
 export interface WeaponSpec {
   id: WeaponId;
@@ -73,6 +74,9 @@ export const WEAPONS: readonly WeaponSpec[] = [
   // Dec 9 (fire part two, unit 3): the Molotov, ent/molotov.ts. APPENDED: slots go on the wire by number. One in the hand,
   // nine more in the bag; "reloading" is lighting the next one.
   { id: 'molotov', name: 'Housewarming Gift', note: 'Bottle, lit, regrettable', oneHand: false, auto: false, mag: 1, reserve: 9, reload: 0.6, rpm: 75, spread: 0, hip: 0, pellets: 1, damage: 0, near: 0, far: 0, floor: 1, range: 0, kick: 0.015, len: 0.1 },
+  // Dec 9 (fire part two, unit 4): the flamethrower, ent/flamer.ts. APPENDED (slot 6). The magazine is a tank of fuel in
+  // hundredths (20 s of burn); the spares are three more tanks; "reloading" is swapping the tank.
+  { id: 'flamer', name: 'Patio Heater', note: 'Outdoor heating, aggressive', oneHand: false, auto: true, mag: 100, reserve: 300, reload: 2.2, rpm: 600, spread: 0, hip: 0, pellets: 0, damage: 0, near: 0, far: 0, floor: 1, range: 8, kick: 0, len: WAND_LEN },
 ];
 
 /** Vehicles take this share of a bullet's damage: a sedan is nine pistol rounds from catching fire. */
@@ -145,6 +149,8 @@ export interface WeaponsNet {
   /** Dec 9: a Molotov thrown (it travels as a Rocket marked as a bottle) and where it broke (a Splash; net/fight.ts). */
   bottle?(x: number, y: number, z: number, vx: number, vy: number, vz: number): void;
   splash?(x: number, y: number, z: number, flags: number): void;
+  /** Dec 9: the flamethrower's stream on (aimed at x, y, z) or off (a Flame event; net/fight.ts). Rate-limited by ent/flamer.ts. */
+  flame?(on: boolean, x: number, y: number, z: number): void;
   /** One of the rounds the others are shown: the weapon, what it met (the numbers of ShotEnd in net/protocol.ts) and where. */
   shot(slot: number, end: number, x: number, y: number, z: number): void;
   /** A punch thrown. */
@@ -176,6 +182,7 @@ function mats(): { dark: THREE.Material; grip: THREE.Material; band: THREE.Mater
 export function makeGun(id: WeaponId): THREE.Group | null {
   if (id === 'fists') return null;
   if (id === 'molotov') { const b = makeBottleGun(); b.visible = false; return b; }
+  if (id === 'flamer') return makeFlamerGun();
   const { dark, grip, band } = mats();
   const g = new THREE.Group();
   if (id === 'pistol') {
@@ -218,11 +225,15 @@ export function makeRocket(): THREE.Mesh {
 
 export class Weapons {
   /** Which weapons she has, the rounds in each magazine and the spares, by slot (index into WEAPONS). */
-  readonly owned = [true, false, false, false, false, false];
-  readonly mags = [0, 0, 0, 0, 0, 0];
-  readonly spare = [0, 0, 0, 0, 0, 0];
+  readonly owned = [true, false, false, false, false, false, false];
+  readonly mags = [0, 0, 0, 0, 0, 0, 0];
+  readonly spare = [0, 0, 0, 0, 0, 0, 0];
   /** The Molotov's bottles in flight, the pools of fire and the people alight (ent/molotov.ts). */
   readonly molotov: Molotovs;
+  /** The flamethrower's streams, its brief fires and the pack on her back (ent/flamer.ts). */
+  readonly flamer: Flamer;
+  /** Set by control() while the flamethrower's trigger is held this frame. */
+  private flaming = false;
   slot = 0;
   /** Kid-friendly mode (core/kid.ts) put away what was in her hand: given back when it ends. */
   private kidSlot = 0;
@@ -299,6 +310,7 @@ export class Weapons {
     }
     this.placePickups(band, dark);
     this.molotov = new Molotovs(game, this);
+    this.flamer = new Flamer(game, this);
     // Arrested with the lot on her: the Harbor Patrol keeps it.
     game.on('booked', (e) => { if (e.confiscate) this.clear(); });
   }
@@ -360,11 +372,14 @@ export class Weapons {
       if (this.slot !== 0) { this.kidSlot = this.slot; this.select(0); }
       this.driveBy = false; this.punchT = -1; this.reloadT = 0; this.reloading = 0;
     } else if (this.kidSlot) { this.select(this.kidSlot); this.kidSlot = 0; }
+    this.flaming = false;
     if (g.state === 'play' && !kid.on) this.control(dt);
     else { this.aiming = false; this.reticle = 0; }
+    if (!this.flaming) this.flamer.trigger(false, dt, 0, 0, 0, 0, 0, 1);
     this.pose(dt);
     this.flyRockets(dt);
     this.molotov.update(dt);
+    this.flamer.update(dt);
     this.burnCars(dt);
     this.spinPickups(dt);
   }
@@ -409,6 +424,17 @@ export class Weapons {
     }
 
     if (this.punchT >= 0) this.punch(dt);
+    if (w.id === 'flamer') {
+      // Held fire: a stream while the trigger is down and there is fuel in the tank (ent/flamer.ts). On foot only.
+      if (!foot || this.reloadT > 0 || this.mags[this.slot] <= 0 || !inp.down('fire')) return;
+      this.flaming = true;
+      this.raiseT = 0.8;
+      this.aimRay(true);
+      const used = this.flamer.trigger(true, dt, this.mx, this.my, this.mz, this.dx, this.dy, this.dz);
+      this.mags[this.slot] = Math.max(0, this.mags[this.slot] - used);
+      if (this.mags[this.slot] <= 0 && this.spare[this.slot] > 0) { this.reloadT = w.reload; this.reloading = 0.001; }
+      return;
+    }
     if (!can || this.reloadT > 0 || this.cool > 0) return;
     const pull = w.auto ? inp.down('fire') : inp.hit('fire');
     if (!pull) return;
@@ -476,7 +502,8 @@ export class Weapons {
       cam.getWorldDirection(d);
       cx = cam.position.x; cy = cam.position.y; cz = cam.position.z;
     } else {
-      const yaw = looking ? g.cam.yaw : per.h, pitch = looking ? -g.cam.pitch * 0.6 : 0;
+      // (The flamethrower from the hip sprays a little down, so its stream lands on the street about RANGE ahead.)
+      const yaw = looking ? g.cam.yaw : per.h, pitch = looking ? -g.cam.pitch * 0.6 : w.id === 'flamer' ? -0.13 : 0;
       d.set(Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch));
       cx = NaN; cy = 0; cz = 0;
     }
@@ -532,6 +559,7 @@ export class Weapons {
       per.aim = foot ? k : 0; per.aimPitch = pitch; per.aimTwo = false;
       if (gun) gun.visible = false;
       const show = foot && per.visible && this.reloadT <= 0 && this.mags[this.slot] > 0 && !kid.on;
+      this.flamer.hold(false, false, 0, 0, 0, 0, 0, 1);
       if (!show) { this.molotov.hold(false, 0, 0, 0, 0, 0); return; }
       const H = per.look.height, s = Math.sin(per.h), c = Math.cos(per.h), a = clamp01(this.aimK);
       if (a > 0.02 && !(foot && k > 0.02)) this.aimRay(false);
@@ -541,6 +569,21 @@ export class Weapons {
       return;
     }
     this.molotov.hold(false, 0, 0, 0, 0, 0);
+    if (this.spec.id === 'flamer') {
+      // The wand in both hands: at her hip, nozzle down and ahead, or up along the aim; the pack on her back, the pilot lit.
+      per.aim = foot ? k : 0; per.aimPitch = pitch; per.aimTwo = true;
+      if (gun) gun.visible = false;
+      const pack = per.visible && !kid.on && !p.seated, show = foot && pack;
+      if (!show) { this.flamer.hold(false, pack, 0, 0, 0, 0, 0, 1); return; }
+      if (!(foot && k > 0.02)) this.aimRay(false);
+      const H = per.look.height, s = Math.sin(per.h), c = Math.cos(per.h), a = clamp01(this.aimK), L = WAND_LEN;
+      const rx = per.x - c * 0.21 + s * 0.12, ry = per.y + 0.84 * H, rz = per.z + s * 0.21 + c * 0.12;
+      const ux = this.mx - this.dx * L, uy = this.my - this.dy * L - 0.02, uz = this.mz - this.dz * L;
+      const cd = Math.cos(0.42), sd = Math.sin(0.42);
+      this.flamer.hold(true, true, lerp(rx, ux, a), lerp(ry, uy, a), lerp(rz, uz, a), lerp(s * cd, this.dx, a), lerp(-sd, this.dy, a), lerp(c * cd, this.dz, a));
+      return;
+    }
+    this.flamer.hold(false, false, 0, 0, 0, 0, 0, 1);
     per.aim = foot ? k : 0; per.aimPitch = pitch; per.aimTwo = two;
     if (!gun) return;
     gun.visible = foot && per.visible && this.aimK > 0.35;
@@ -1029,6 +1072,8 @@ export class Weapons {
       ['the arena', 2, 90, first('arena', 2, 0.35)],
       // Dec 9: a crate of Housewarming Gifts behind the cannery sheds.
       ['the industrial yards, by the sheds', 5, 2, first('industrial', 2, 0.6)],
+      // Dec 9: a Patio Heater with a spare tank, by the fuel sheds at the port.
+      ['the port, by the fuel sheds', 6, 100, first('port', 2, 0.35)],
     ];
     for (const [where, slot, ammo, at] of spots) {
       if (!at) continue;

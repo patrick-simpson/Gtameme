@@ -486,6 +486,37 @@ export class Fx {
     glass: (x: number, y: number, z: number, vx: number, vz: number, n: number): void => this.glass(x, y, z, vx, vz, n),
     /** Burning fuel thrown out of a broken bottle: a low ring of flame rolling out to r metres, and the first lick of it up. */
     splashFire: (x: number, y: number, z: number, r: number): void => this.splashFire(x, y, z, r),
+    /**
+     * The flamethrower's stream (ent/flamer.ts): one tongue of the photographic flame sheet, launched from the nozzle at
+     * (vx, vy, vz), falling by g, no drag (so it follows the arc the stream was traced along), growing from s0 to s1 over its
+     * life and dying at `floor`. hot 1 is the stream's middle; the root is hotter (white-yellow), the end cooler.
+     */
+    jet: (x: number, y: number, z: number, vx: number, vy: number, vz: number, life: number, s0: number, s1: number, hot: number, g: number, floor: number, rot = 0): void => {
+      const B = this.B;
+      const i = B.add(x, y, z, vx, vy, vz, life, s0, s1, 2.3 * hot, 0.78 * hot, 0.1 * hot, this.flames ? 0.62 : 0.75);
+      B.grav[i] = g; B.drag[i] = 0; B.wind[i] = 0; B.fin[i] = 0.025; B.erode[i] = 0.45; B.fadeK[i] = 2.2;
+      B.bounce[i] = DIE; B.floor[i] = floor;
+      if (this.flames) {
+        this.play(B, i, FL_0, FL_N, (Math.random() * FL_N) | 0, 6);
+        // Laid along the stream on screen (rot: its tip forward), turning upright as it slows and rises at the end.
+        B.rot[i] = rot + sym() * 0.3; B.rotV[i] = -rot * 0.7 / Math.max(0.1, life); B.erode[i] = 0.3;
+      } else B.rotV[i] = sym() * 3;
+      // Stretched along the travel: a jet of flame, not a row of puffs.
+      B.streak[i] = 0.03;
+    },
+    /** Smoke rolling off the end of the stream: a rendered puff, lit, carried up. */
+    jetSmoke: (x: number, y: number, z: number, vx: number, vy: number, vz: number, size: number): void => {
+      const A = this.A, tone = 0.07 + rnd() * 0.07;
+      const i = A.add(x, y, z, vx, vy, vz, 1.6 + rnd() * 1.2, size * 0.5, size * (1.8 + rnd() * 0.8), tone, tone * 0.97, tone * 0.95, 0.42);
+      A.grav[i] = -0.9; A.drag[i] = 1.6; A.wind[i] = 1.2; A.fin[i] = 0.12; A.erode[i] = 0.55; A.heat[i] = 0.9; A.heatT[i] = 0.25;
+      this.smoke(i);
+    },
+    /** A drop of burning fuel falling out of the stream: a bright streak that dies where it lands. */
+    drip: (x: number, y: number, z: number, vx: number, vy: number, vz: number, floor: number): void => {
+      const B = this.B, hot = 0.6 + rnd() * 0.5;
+      const i = B.add(x, y, z, vx, vy, vz, 1.2, 0.07 + rnd() * 0.05, 0.05, 9 * hot, 3.6 * hot, 0.7 * hot, 1);
+      B.grav[i] = 9.8; B.drag[i] = 0.4; B.bounce[i] = DIE; B.floor[i] = floor; B.cell[i] = C_SPARK; B.streak[i] = 0.035; B.rotV[i] = 0;
+    },
     /** Fire emitters not in use (there are 16; fire() takes over the first when none is free, so ask before a small one). */
     fireFree: (): number => { let n = 0; for (const f of this.fires) if (!f.active) n++; return n; },
     /** A scorch mark r meters across on the ground at (x, z): soot where something burnt (sim/fire.ts) or blew up. */

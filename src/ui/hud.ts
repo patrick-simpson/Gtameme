@@ -1478,12 +1478,16 @@ export class Hud implements HudApi {
       this.armMagN = this.armResN = -1;
     }
     if (slot > 0) {
-      if (w.mag !== this.armMagN) {
-        this.armMagN = w.mag;
-        this.armMag.textContent = String(w.mag);
-        this.armEl.classList.toggle('dry', w.mag === 0);
+      // The flamethrower (ent/flamer.ts): a fuel gauge, the tank in per cent and the spare tanks, not rounds.
+      const fuel = w.spec.id === 'flamer', mag = fuel ? Math.ceil(w.mag) : w.mag, res = fuel ? Math.round(w.reserve) : w.reserve;
+      if (mag !== this.armMagN) {
+        this.armMagN = mag;
+        this.armMag.textContent = fuel ? `Fuel ${mag}%` : String(mag);
+        this.armEl.classList.toggle('dry', mag === 0);
+        this.armEl.classList.toggle('fuel', fuel);
+        if (fuel) this.armEl.style.setProperty('--fuel', String(mag / 100));
       }
-      if (w.reserve !== this.armResN) { this.armResN = w.reserve; this.armRes.textContent = ' / ' + w.reserve; }
+      if (res !== this.armResN) { this.armResN = res; this.armRes.textContent = fuel ? ` · ${+(res / 100).toFixed(1)} spare tank${res === 100 ? '' : 's'}` : ' / ' + res; }
       const flag = w.reloading > 0 ? 'Reloading' : w.mag > 0 ? '' : w.reserve > 0 ? (this.touch ? 'Fire to reload' : 'Press R to reload') : 'Out. File a complaint.';
       if (flag !== this.armFlagTx) {
         this.armFlagTx = flag;

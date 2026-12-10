@@ -1012,6 +1012,9 @@ function emoteLayer(b: Body, c: Float32Array, dt: number): void {
  */
 let headHook: ((p: Person, m: Float64Array) => void) | null = null;
 export function setHeadHook(fn: ((p: Person, m: Float64Array) => void) | null): void { headHook = fn; }
+/** The same for the chest (ent/flamer.ts: the flamethrower's pack on her back): column-major, scaled by height, at the chest joint. */
+let chestHook: ((p: Person, m: Float64Array) => void) | null = null;
+export function setChestHook(fn: ((p: Person, m: Float64Array) => void) | null): void { chestHook = fn; }
 
 export function setEmote(p: Person, id: number): void {
   const b = p as Body;
@@ -1640,6 +1643,7 @@ export class People implements PeopleApi {
     rotX(T, c[LEAN] * 0.5);
     rotZ(T, c[SROLL] * 0.5);
     put(D, o, J, B_CHEST, T, wide, deep * (1 + 0.03 * c[BREATH]));
+    if (chestHook) chestHook(b, T);
 
     for (let i = 0; i < 2; i++) {
       const s = i ? -1 : 1, j = i * 3, a = B_ARM[i];

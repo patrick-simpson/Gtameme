@@ -783,6 +783,9 @@
 .hud-arm-mag { font-size: 2em; font-weight: 700; line-height: 1; }
 .hud-arm-res { font-size: 1.15em; opacity: 0.75; }
 .hud-arm.dry .hud-arm-mag { color: var(--vermilion); }
+/* The flamethrower's fuel gauge (ent/flamer.ts): the tank as a bar under the reading, emptying left to right. */
+.hud-arm.fuel .hud-arm-mag { font-size: 1.25em; padding-bottom: 0.3em; background: linear-gradient(90deg, var(--vermilion) calc(var(--fuel, 1) * 100%), rgba(0, 0, 0, 0.18) 0) no-repeat 0 100% / 100% 0.22em; }
+.hud-arm.fuel .hud-arm-res { font-size: 0.9em; }
 .hud-arm-flag {
   display: none;
   margin-top: 0.3em;

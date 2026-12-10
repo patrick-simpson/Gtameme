@@ -416,7 +416,7 @@ export function readDmgTail(buf: ArrayBuffer, out: Uint8Array): boolean {
 export const PLAYER_EVENT_BYTES = 4;
 // (Stage 3, step 3 adds longer events with the same first four bytes: see "Weapons between players" below. A page that
 // does not know a code ignores the event, so they needed no new version.)
-export const PlayerEvent = { Horn: 1, Wave: 2, Shout: 3, Fire: 4, Rocket: 5, Blast: 6, Vital: 7, Prop: 8, Held: 9, Crew: 10, Job: 11, Ride: 12, Seats: 13, Look: 14, Emote: 15, Race: 16, Pursuit: 17, Derby: 18, Fireworks: 19, Duck: 20, Chat: 21, Cab: 22, Built: 23, Coop: 24, Convoy: 25, Store: 26, Snow: 27, Splash: 28 } as const;
+export const PlayerEvent = { Horn: 1, Wave: 2, Shout: 3, Fire: 4, Rocket: 5, Blast: 6, Vital: 7, Prop: 8, Held: 9, Crew: 10, Job: 11, Ride: 12, Seats: 13, Look: 14, Emote: 15, Race: 16, Pursuit: 17, Derby: 18, Fireworks: 19, Duck: 20, Chat: 21, Cab: 22, Built: 23, Coop: 24, Convoy: 25, Store: 26, Snow: 27, Splash: 28, Flame: 29 } as const;
 // Emote (4 bytes): [kind, id, 15, emote id] (game/emotes.ts EMOTES; 0 = stopped). Sent when a player starts or stops one,
 // and again every few seconds while a looping one runs, for anybody who arrives. Relayed unread by the service; a page
 // that does not know code 15 hands it to the weapons code, which ignores codes it does not know: no new version.
@@ -1295,6 +1295,32 @@ export function decodeSplash(buf: ArrayBuffer): SplashMsg | null {
   const d = new DataView(buf);
   if (d.getUint8(0) !== Frame.Event || d.getUint8(2) !== PlayerEvent.Splash) return null;
   return { id: d.getUint8(1), flags: d.getUint8(3), x: d.getUint16(4, true) * TRAFFIC_STEP + TRAFFIC_X0, z: d.getUint16(6, true) * TRAFFIC_STEP + TRAFFIC_Z0, y: d.getInt16(8, true) / 100 };
+}
+
+// Flame (Event), 10 bytes (Dec 9, fire part two unit 4): "my flamethrower's stream is on, aimed at this point" (or off).
+//   Sent when the trigger goes down or up and, while it is held, at most AIM_HZ (ent/flamer.ts) times a second when the
+//   aim has moved, and once in 0.7 s regardless (a stream not heard of for 1.5 s goes out). No particles: every browser
+//   draws the stream itself from the shooter as it shows them; each takes what it does to its own player and car, and
+//   the town's host lights the town's cars, props and people. An older page ignores the code (it reaches fight.ts, which
+//   knows none past Splash there): no PROTOCOL_VERSION change.
+//   0 kind  1 id  2 PlayerEvent.Flame  3 on u8 (1 = on, 0 = off)  4 x u16  6 z u16  8 y i16 (cm): the point aimed at
+export const FLAME_BYTES = 10;
+export interface FlameMsg { id: number; on: boolean; x: number; y: number; z: number }
+export function encodeFlame(on: boolean, x: number, y: number, z: number): ArrayBuffer {
+  const buf = makeFrame(Frame.Event, FLAME_BYTES - FRAME_HEADER_BYTES);
+  const d = new DataView(buf);
+  d.setUint8(2, PlayerEvent.Flame);
+  d.setUint8(3, on ? 1 : 0);
+  d.setUint16(4, clampU16((x - TRAFFIC_X0) / TRAFFIC_STEP), true);
+  d.setUint16(6, clampU16((z - TRAFFIC_Z0) / TRAFFIC_STEP), true);
+  d.setInt16(8, clampI16(y * 100), true);
+  return buf;
+}
+export function decodeFlame(buf: ArrayBuffer): FlameMsg | null {
+  if (buf.byteLength < FLAME_BYTES) return null;
+  const d = new DataView(buf);
+  if (d.getUint8(0) !== Frame.Event || d.getUint8(2) !== PlayerEvent.Flame) return null;
+  return { id: d.getUint8(1), on: d.getUint8(3) === 1, x: d.getUint16(4, true) * TRAFFIC_STEP + TRAFFIC_X0, z: d.getUint16(6, true) * TRAFFIC_STEP + TRAFFIC_Z0, y: d.getInt16(8, true) / 100 };
 }
 
 // Blast (Event), 12 bytes: "something has blown up here" (this player's rocket, the car this player was burning in,
