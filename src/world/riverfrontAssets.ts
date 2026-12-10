@@ -19,7 +19,8 @@ import { assets } from '../core/assets';
 import { progress } from './progress';
 import { BRIDGE_SPANS, WATER_Y } from './plan';
 import { DAM_Z, FOOTBRIDGE, FOOTBRIDGE_Z, MAIN_Y, POND_Y, RIVER_HW, riverX } from './mainland';
-import { brickUV, buildingMaterial, loadTexture } from './mainStreetAssets';
+import { brickUV, buildingMaterial, loadTexture, modelQuality } from './mainStreetAssets';
+import { URBM_ON, windowUV, glassBld } from './urbanDetail';
 
 export const RIVER_ON = typeof location === 'undefined' || new URLSearchParams(location.search).get('river') !== '0';
 
@@ -58,6 +59,7 @@ export class Riverfront {
   private time = { value: 0 };
 
   constructor(private game: Game, parent: THREE.Object3D, private env: () => THREE.Texture | null) {
+    modelQuality(game.quality.name);
     this.low = game.quality.name === 'low';
     this.group.name = 'riverfront-models';
     parent.add(this.group);
@@ -125,7 +127,7 @@ export class Riverfront {
       if (!mesh.isMesh) return;
       const g = mesh.geometry;
       if (o.name.endsWith('_0') && g.getAttribute('uv')) { g.setAttribute('uv1', g.getAttribute('uv')); g.deleteAttribute('uv'); }
-      brickUV(g);
+      brickUV(g); if (URBM_ON) windowUV(g, glassBld);
       g.computeBoundingSphere();
       geo.set(o.name, g);
     });

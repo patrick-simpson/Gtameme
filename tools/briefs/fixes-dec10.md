@@ -28,5 +28,15 @@ U3b result (Dec 10): saved only ~0.1 ms at high and blurred the road cracks/remo
 the look": U3b NOT shipped (diff kept in scratch/town16/u3b.patch; GPU A/B harness scratch/town16/gpuab.mjs).
 Street detail stays at ~+0.5 ms GPU at high (low +0.22 ms, inside target). Item 5 closed by owner's choice.
 
+Added Dec 10 evening (owner): "In the mainland there's not enough cars, there's not enough Bolts, and there's too
+many traffic barriers. Also, Claude FM needs to be the default all the time when you hop in a car, and the
+[text-to-]speech needs to be louder and clearer and more articulate. They should have an American accent."
+- U9 mainland traffic + radio: more traffic and parked cars on the mainland, more Bolts, far fewer barriers; every
+  car entry tunes to Claude FM.
+- U10 voices: every spoken line American, louder (loudness-normalised), clearer (higher bitrate, better model:
+  Kokoro American voices rather than Piper), more articulate (slower pacing, clean pronunciation). See
+  tools/licenses/voices.md for the licence rules (only voices whose model card allows a public game).
+Order after U4: U9, U10, then U5, U6-U7.
+
 Blender: window visible, never -b, GPU, one heavy job at a time, quit with
 `--python-expr "import os; os._exit(0)"` (stock quit hangs). Budgets in tools/models/budgets.json hold.

@@ -19,6 +19,7 @@ import { assets } from '../core/assets';
 import { progress } from './progress';
 import { BRIDGE_SPANS } from './plan';
 import { loadTexture } from './mainStreetAssets';
+import { URBM_ON, urbanModelHook, windowUV, glassHouse } from './urbanDetail';
 
 export const HOUSES_ON = typeof location === 'undefined' || new URLSearchParams(location.search).get('houses') !== '0';
 
@@ -95,9 +96,11 @@ function mirrorGeometry(src: THREE.BufferGeometry, w: number): THREE.BufferGeome
 }
 
 /** The buildings' material (vertex colour, windows lit at night from the alpha), with the siding maps laid only over alpha-1 faces. */
-function houseMaterial(level: number, bc: THREE.Texture | null, bn: THREE.Texture | null): THREE.MeshStandardMaterial {
+function houseMaterial(level: number, bc: THREE.Texture | null, bn: THREE.Texture | null, q: string): THREE.MeshStandardMaterial {
   const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.86, metalness: 0 });
   if (level < 2 && bc && bn) { m.map = bc; m.normalMap = bn; m.normalScale.set(0.9, 0.9); }
+  // Fixes U4: weathered siding and rooms behind the panes (urbanDetail.ts); the panes' coordinates are in uv.
+  if (URBM_ON && !m.map) m.defines = { ...m.defines, USE_UV: '' };
   m.onBeforeCompile = (sh) => {
     sh.uniforms.uNight = NIGHT;
     sh.fragmentShader = sh.fragmentShader
@@ -132,6 +135,8 @@ function houseMaterial(level: number, bc: THREE.Texture | null, bn: THREE.Textur
         totalEmissiveRadiance += uNight * lit * vec3( 1.0, 0.72, 0.42 ) * ( 0.35 + diffuseColor.rgb * 2.5 );
       }
       #endif`);
+    // Clapboard and paint weather less than a brick downtown; the lit pane's 0.375 lamp lights its room.
+    if (URBM_ON) urbanModelHook(sh, { lite: level === 2 && q === 'low', hi: q === 'high', macro: 0.26, streak: 0.2, glow: 2.6 });
   };
   m.customProgramCacheKey = () => 'houses' + level;
   return m;
@@ -271,7 +276,8 @@ export class Houses {
     }
     for (const [k, g0] of [...geo]) { const l1 = k.replace(/_0$/, '_1'); if (k.endsWith('_0') && !geo.has(l1)) geo.set(l1, g0); }
     for (const g0 of new Set(geo.values())) houseUV(g0);
-    this.mats = [0, 1, 2].map((l) => houseMaterial(l, bc, bn));
+    if (URBM_ON) for (const [k, g0] of geo) if (!/^(car|mailbox)/.test(k)) windowUV(g0, glassHouse);
+    this.mats = [0, 1, 2].map((l) => houseMaterial(l, bc, bn, this.game.quality.name));
     for (const g of this.groups.values()) {
       const n = g.pos.length / 2;
       for (let lv = 0; lv < 3; lv++) {

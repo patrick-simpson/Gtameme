@@ -24,7 +24,8 @@ import { assets } from '../core/assets';
 import { progress } from './progress';
 import { BRIDGE_SPANS, type Rect } from './plan';
 import { STREETS_NEW } from './streets';
-import { brickUV, buildingMaterial, loadTexture } from './mainStreetAssets';
+import { brickUV, buildingMaterial, loadTexture, modelQuality, modelLite, modelHi } from './mainStreetAssets';
+import { URBM_ON, urbanModelHook, windowUV, glassBld } from './urbanDetail';
 
 export const CIVIC_ON = typeof location === 'undefined' || new URLSearchParams(location.search).get('civic') !== '0';
 
@@ -102,6 +103,8 @@ export function civicMaterial(level: number, maps: { bc: THREE.Texture | null; b
         totalEmissiveRadiance += uNight * st * mix( vec3( 1.0, 0.78, 0.5 ), sc * sc, 0.65 ) * ( 0.75 + 0.5 * vColor.g );
       }
       #endif`);
+    // Fixes U4: weathered walls and rooms behind the clear panes (stained glass, alpha 0.35, is left as it was).
+    if (URBM_ON) urbanModelHook(sh, { lite: modelLite(level), hi: modelHi(), glow: 12 });
   };
   return m;
 }
@@ -121,6 +124,7 @@ export class Civic {
   private cam = new THREE.Vector3();
 
   constructor(private game: Game, parent: THREE.Object3D, private env: () => THREE.Texture | null) {
+    modelQuality(game.quality.name);
     this.low = game.quality.name === 'low';
     this.group.name = 'civic-models';
     parent.add(this.group);
@@ -214,7 +218,7 @@ export class Civic {
       if (!mesh.isMesh) return;
       const g = mesh.geometry;
       if (o.name.endsWith('_0') && g.getAttribute('uv')) { g.setAttribute('uv1', g.getAttribute('uv')); g.deleteAttribute('uv'); }
-      brickUV(g);
+      brickUV(g); if (URBM_ON) windowUV(g, glassBld);
       g.computeBoundingSphere();
       geo.set(o.name, g);
     });

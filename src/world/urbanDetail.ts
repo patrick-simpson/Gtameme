@@ -411,3 +411,212 @@ vec3 urbRoomLite( vec2 f, vec2 id, vec3 d ) {
   return urbGlassDressing( c, f, h );
 }
 `;
+
+// ── Fixes U4 (Dec 10): the Blender models (Main St, the civic buildings, the riverfront, the houses) ─────────────────────
+//
+// Their materials (mainStreetAssets.ts buildingMaterial, civicAssets.ts civicMaterial, houseAssets.ts houseMaterial) call
+// urbanModelHook last in their onBeforeCompile. The models have no glass material and no UVs on their panes, so
+// windowUV() finds the panes at load (vertex colour and alpha, see the contracts in buildings.py / houses.py) and writes
+// each pane's own coordinate over its corners' `uv` (the one the brick or siding maps use): uv = (300 + id + fx, 300 + fy),
+// fx, fy 0..1 across the pane, id a room number 0..63. Everything else keeps its brick / siding coordinates (well under
+// 150). The shader knows a pane by uv.x > 150 and gets the pane's size in metres from the screen derivatives (signed, so a
+// mirrored placement works), so a room needs no other data, no new attribute and no re-export.
+//   walls    a macro tone and rain streaks (world space, as the city's facade sheets), grime at the foot of the wall, and
+//            on high a grain from the aggregate sheet over plain stone, trim and paint (alpha 0) close up;
+//   panes    dielectric glass under a fresnel reflection with a room behind (urbInterior; phones urbRoomLite), dim by day,
+//            and at night lit by whatever the material's own rule lit the window with (Main St's lamp / screen / dark),
+//            so which windows are lit does not change.
+// `?urbm=0` leaves the models as they were (the A/B); `?urb=0` does too.
+
+/** The models' treatment is on (`?urbm=0` / `?urb=0` turn it off). */
+export const URBM_ON = typeof location === 'undefined' || (() => { const q = new URLSearchParams(location.search); return q.get('urbm') !== '0' && q.get('urb') !== '0'; })();
+
+/** buildings.py: GLASS_DARK (0x1c2226) in linear light, times the baked occlusion on levels 1 and 2; a lit-range alpha. */
+export function glassBld(r: number, g: number, b: number, a: number): boolean {
+  return a > 0.01 && a < 0.99 && b < 0.03 && b >= g * 0.95 && g >= r * 0.95 && b > r * 1.2;
+}
+/** houses.py: window glass is told by its alpha alone (0.20-0.35 dark, 0.55-0.65 lit; door lights 0.28 / 0.6). */
+export function glassHouse(_r: number, _g: number, _b: number, a: number): boolean {
+  return (a > 0.15 && a < 0.4) || (a > 0.5 && a < 0.7);
+}
+
+/** civic_hero.py (campus.py's kit): GLASS 0x4d6072 with houses.py's alphas; stained glass (0.32-0.38) is other colours. */
+export function glassHero(r: number, g: number, b: number, a: number): boolean {
+  return glassHouse(r, g, b, a) && r > 1e-4 && b / r > 1.7 && b / r < 3.4 && g / r > 1.2 && g / r < 2.1;
+}
+
+/** Write each pane's own coordinate (see above) over the `uv` of its corners. Returns how many panes it found. */
+export function windowUV(g: THREE.BufferGeometry, isGlass: (r: number, g: number, b: number, a: number) => boolean): number {
+  const p = g.getAttribute('position'), n = g.getAttribute('normal'), c = g.getAttribute('color');
+  if (!p || !n || !c || c.itemSize < 4) return 0;
+  let uvA = g.getAttribute('uv') as THREE.BufferAttribute | undefined;
+  if (!uvA) { uvA = new THREE.BufferAttribute(new Float32Array(p.count * 2).fill(0.5), 2); g.setAttribute('uv', uvA); }
+  const N = p.count, glass = new Uint8Array(N);
+  let any = false;
+  for (let i = 0; i < N; i++) if (Math.abs(n.getY(i)) < 0.5 && isGlass(c.getX(i), c.getY(i), c.getZ(i), c.getW(i))) { glass[i] = 1; any = true; }
+  if (!any) return 0;
+  // Panes: vertices joined by triangles (every face has its own corners, so a pane is its own island).
+  const par = new Int32Array(N); for (let i = 0; i < N; i++) par[i] = i;
+  const find = (i: number): number => { while (par[i] !== i) { par[i] = par[par[i]]; i = par[i]; } return i; };
+  const ix = g.getIndex(), cnt = ix ? ix.count : N;
+  for (let t = 0; t + 2 < cnt; t += 3) {
+    const a = ix ? ix.getX(t) : t, b = ix ? ix.getX(t + 1) : t + 1, d = ix ? ix.getX(t + 2) : t + 2;
+    if (!glass[a] || !glass[b] || !glass[d]) continue;
+    const ra = find(a);
+    par[find(b)] = ra; par[find(d)] = ra;
+  }
+  // Bounds of each pane in its own plane: along the wall (T = (nz, 0, -nx), as the shader's) and up.
+  const box = new Map<number, number[]>();
+  const along = (i: number): number => { const nx = n.getX(i), nz = n.getZ(i), h = Math.hypot(nx, nz) || 1; return (p.getX(i) * nz - p.getZ(i) * nx) / h; };
+  for (let i = 0; i < N; i++) {
+    if (!glass[i]) continue;
+    const r = find(i), u = along(i), y = p.getY(i);
+    const bb = box.get(r);
+    if (!bb) box.set(r, [u, u, y, y, box.size]);
+    else { bb[0] = Math.min(bb[0], u); bb[1] = Math.max(bb[1], u); bb[2] = Math.min(bb[2], y); bb[3] = Math.max(bb[3], y); }
+  }
+  const cl = (v: number): number => Math.min(0.998, Math.max(0.002, v));
+  for (let i = 0; i < N; i++) {
+    if (!glass[i]) continue;
+    const bb = box.get(find(i))!;
+    const fx = (along(i) - bb[0]) / Math.max(1e-3, bb[1] - bb[0]), fy = (p.getY(i) - bb[2]) / Math.max(1e-3, bb[3] - bb[2]);
+    const id = (bb[4] * 37 + 11) % 64;
+    uvA.setXY(i, 300 + id + cl(fx), 300 + cl(fy));
+  }
+  uvA.needsUpdate = true;
+  return box.size;
+}
+
+// Scratch probe (cost by part): `?urbmx=room,streak,grain,macro` compiles those parts out of the models' programs.
+const URBMX = (typeof location === 'undefined' ? '' : new URLSearchParams(location.search).get('urbmx') ?? '').split(',').filter(Boolean).map((k) => `#define URBMX_${k.toUpperCase()}\n`).join('');
+
+export interface UrbModelOpts {
+  /** Phones: the cheap room and the grime band only (no fetches). */
+  lite?: boolean;
+  /** High: the grain on plain stone and trim close up. */
+  hi?: boolean;
+  /** Macro tone and rain-streak strength on the walls. */
+  macro?: number; streak?: number;
+  /** Model height of the ground at the wall's foot (the grime band), metres. */
+  foot?: number;
+  /** What the material's own night rule adds to a lit pane, as a multiple that makes it a lamp of about 1 for the room. */
+  glow?: number;
+}
+
+/** Edits a buildings.py / houses.py model's program (MeshStandardMaterial, vertex colour with alpha). Call it last. */
+export function urbanModelHook(sh: THREE.WebGLProgramParametersWithUniforms, o: UrbModelOpts = {}): void {
+  sh.uniforms.uUrbTex = URB.tex;
+  sh.uniforms.uUrbRoom = URB.room;
+  sh.uniforms.uUrbM = { value: new THREE.Vector4(o.macro ?? 0.5, o.streak ?? 0.45, o.foot ?? 0, o.glow ?? 10) };
+  sh.vertexShader = sh.vertexShader
+    .replace('#include <common>', '#include <common>\nvarying float vUrbH;')
+    .replace('#include <begin_vertex>', '#include <begin_vertex>\nvUrbH = transformed.y;');
+  // The brick / siding maps read a still point on a pane (its uv is the pane's own coordinate now).
+  let fs = sh.fragmentShader.replace('#include <map_fragment>', THREE.ShaderChunk.map_fragment)
+    .replace('#include <normal_fragment_maps>', THREE.ShaderChunk.normal_fragment_maps)
+    .split('texture2D( map, vMapUv )').join('texture2D( map, urbMUv )')
+    .split('texture2D( normalMap, vNormalMapUv )').join('texture2D( normalMap, mix( vNormalMapUv, vec2( 0.06, 0.0 ), urbGl ) )');
+  fs = URBMX + `${o.lite ? '#define URBM_LITE\n' : ''}${o.hi ? '#define URBM_HI\n' : ''}uniform sampler2D uUrbTex;\nuniform float uUrbRoom;\nuniform vec4 uUrbM;\nvarying float vUrbH;\n`
+    + URB_FUNCS + fs;
+  fs = fs.replace('#include <logdepthbuf_fragment>', `#include <logdepthbuf_fragment>
+    #ifdef USE_MAP
+    vec2 urbMv = vMapUv;
+    #else
+    vec2 urbMv = vUv;
+    #endif
+    float urbGl = step( 150.0, urbMv.x );
+    vec2 urbMUv = mix( urbMv, vec2( 0.06, 0.0 ), urbGl );
+    // Camera-relative world position (small numbers, so the derivatives below stay exact) and the face's world normal.
+    vec3 urbR = ( vec4( - vViewPosition, 0.0 ) * viewMatrix ).xyz;
+    float urbDist = length( vViewPosition );
+    vec3 urbWn = normalize( ( vec4( vNormal, 0.0 ) * viewMatrix ).xyz );
+    vec2 urbNh = normalize( urbWn.xz + 1e-5 );
+    float urbAr = urbR.x * urbNh.y - urbR.z * urbNh.x;
+    float urbUp = 1.0 - smoothstep( 0.3, 0.7, abs( urbWn.y ) );
+    vec2 urbDf = vec2( dFdx( urbMv.x ), dFdy( urbMv.x ) ), urbDg = vec2( dFdx( urbMv.y ), dFdy( urbMv.y ) );
+    vec2 urbDa = vec2( dFdx( urbAr ), dFdy( urbAr ) ), urbDy = vec2( dFdx( urbR.y ), dFdy( urbR.y ) );`);
+  fs = fs.replace('#include <color_fragment>', `#include <color_fragment>
+    {
+      #ifdef USE_COLOR_ALPHA
+      float urbW = urbUp * ( ( vColor.a < 0.01 || vColor.a > 0.99 ) ? 1.0 : 0.0 );
+      #else
+      float urbW = urbUp;
+      #endif
+      // Grime where the wall meets the ground (splash-back, dirt), fading up the first metre.
+      diffuseColor.rgb *= 1.0 - 0.3 * urbW * ( 1.0 - smoothstep( 0.0, 1.1, vUrbH - uUrbM.z ) );
+      #ifndef URBM_LITE
+      vec3 urbWp = urbR + cameraPosition;
+      float urbA = urbWp.x * urbNh.y - urbWp.z * urbNh.x;
+      // One fetch (U4 measured a second, the city's own macro tone, at ~0.2 ms on Main St): the blotch field stretched
+      // forty times down the wall gives rain streaks where it is high and an uneven, weathered tone everywhere.
+      float urbMacro = 0.0, urbStreak = 0.0;
+      #ifndef URBMX_STREAK
+      // A plain fetch for every wall pixel (no branch): explicit gradients (textureGrad) cost more than the branch saved.
+      {
+        vec2 urbSu = vec2( urbA * ${f(1 / 2.2)}, urbWp.y * ${f(1 / 70)} ) + vec2( 0.5, 0.1 );
+        float urbSf = ( 1.0 - smoothstep( 110.0, 140.0, urbDist ) ) * urbW;
+        float urbS = texture2D( uUrbTex, urbSu ).a;
+        urbStreak = smoothstep( 0.52, 0.8, urbS ) * urbSf;
+        urbMacro = ( urbS - 0.5 ) * 0.6 * urbSf;
+      }
+      #endif
+      diffuseColor.rgb *= 1.0 + urbW * ( uUrbM.x * urbMacro - uUrbM.y * urbStreak );
+      #if defined( URBM_HI ) && defined( USE_COLOR_ALPHA ) && ! defined( URBMX_GRAIN )
+      // Plain stone, trim and paint (alpha 0) take a grain close up: the aggregate sheet's stone albedo on the face's plane.
+      vec2 urbGu = ( vec2( urbA, urbWp.y ) * urbUp + urbWp.xz * ( 1.0 - urbUp ) ) * ${f(1 / 1.3)};
+      vec2 urbGx = dFdx( urbGu ), urbGy = dFdy( urbGu );
+      if ( urbDist < 35.0 && vColor.a < 0.01 ) {
+        float urbGr = textureGrad( uUrbTex, urbGu, urbGx, urbGy ).b - 0.5;
+        diffuseColor.rgb *= 1.0 + 0.32 * urbGr * ( 1.0 - smoothstep( 15.0, 35.0, urbDist ) );
+      }
+      #endif
+      #endif
+    }`);
+  fs = fs.replace('#include <metalnessmap_fragment>', `#include <metalnessmap_fragment>
+    if ( urbGl > 0.5 ) {
+      // A pane: clear glass (dielectric: a fresnel reflection of the town); the room shows through, below.
+      diffuseColor.rgb = vec3( 0.01 );
+      metalnessFactor = 0.0;
+      roughnessFactor = 0.07;
+    }`);
+  fs = fs.replace('#include <aomap_fragment>', `
+    #ifndef URBMX_ROOM
+    if ( urbGl > 0.5 ) {
+      vec3 urbV = urbR / urbDist;
+      vec3 urbN = vec3( urbNh.x, 0.0, urbNh.y );
+      vec3 urbT = vec3( urbN.z, 0.0, - urbN.x );
+      float urbVn = - dot( urbV, urbN );
+      // The pane's size in metres, signed (a mirrored placement runs the other way): how its coordinate changes on screen
+      // against the camera-relative position. Each pane is one plane, so the 2x2 derivatives are exact.
+      vec2 urbF = vec2( fract( urbMv.x ), urbMv.y - 300.0 );
+      float urbPw = dot( urbDa, urbDf ) / max( dot( urbDf, urbDf ), 1e-14 );
+      float urbPh = dot( urbDy, urbDg ) / max( dot( urbDg, urbDg ), 1e-14 );
+      urbPw = ( urbPw < 0.0 ? -1.0 : 1.0 ) * clamp( abs( urbPw ), 0.3, 6.0 ); urbPh = clamp( urbPh, 0.3, 6.0 );
+      // Which room: the pane's number and where its centre is (so a design repeated along the street is not the same rooms).
+      float urbAc = urbAr + cameraPosition.x * urbNh.y - cameraPosition.z * urbNh.x - urbPw * ( urbF.x - 0.5 );
+      vec2 urbId = vec2( floor( urbMv.x - 300.0 ), floor( urbAc * 0.5 ) + 97.0 * floor( ( urbR.y + cameraPosition.y - urbPh * ( urbF.y - 0.5 ) ) * 0.4 ) );
+      float urbDz = max( abs( urbPw ), 1.2 ) * 1.3;
+      vec3 urbD = vec3( dot( urbV, urbT ) / urbPw, urbV.y / urbPh, max( 1e-3, urbVn ) / urbDz );
+      #ifdef URBM_LITE
+      vec3 urbRm = urbDist > 90.0 ? vec3( 0.36, 0.34, 0.31 ) * ( 0.55 + 0.7 * urbHash( urbId ) ) : urbRoomLite( urbF, urbId, vec3( urbD.xy, max( 0.05, urbVn ) / urbDz ) );
+      #else
+      // The full room close up; past 35 m the cheap one (a pane is a few dozen pixels there: no one sees the difference,
+      // the GPU does: ~0.1 ms on Main St); past 120 m a tone.
+      vec3 urbRm = urbDist > 120.0 ? vec3( 0.36, 0.34, 0.31 ) * ( 0.55 + 0.7 * urbHash( urbId ) )
+        : urbDist > 35.0 ? urbRoomLite( urbF, urbId, vec3( urbD.xy, max( 0.05, urbVn ) / urbDz ) ) : urbInterior( urbF, urbId, urbD );
+      #endif
+      float urbFr = 1.0 - saturate( urbVn ), urbFr2 = urbFr * urbFr;
+      urbFr = 0.04 + 0.96 * urbFr2 * urbFr2 * urbFr;
+      // The material's own night rule lit this pane (or not): that light now lights the room instead of a flat card.
+      #ifdef URBM_LITE
+      // Phones have no reflection map: the sky in the glass is painted in, brighter at a glance and towards the top.
+      totalEmissiveRadiance = totalEmissiveRadiance * urbRm * uUrbM.w + urbRm * uUrbRoom * 1.2 * ( 1.0 - urbFr )
+        + vec3( 0.42, 0.52, 0.64 ) * uUrbRoom * ( 0.5 + 2.2 * urbFr ) * ( 0.55 + 0.45 * urbF.y );
+      #else
+      totalEmissiveRadiance = totalEmissiveRadiance * urbRm * uUrbM.w + urbRm * uUrbRoom * 2.4 * ( 1.0 - urbFr );
+      #endif
+    }
+    #endif
+    #include <aomap_fragment>`);
+  sh.fragmentShader = fs;
+}

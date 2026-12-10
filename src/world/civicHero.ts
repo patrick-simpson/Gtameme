@@ -14,6 +14,7 @@ import { assets } from '../core/assets';
 import { progress } from './progress';
 import { BRIDGE_SPANS } from './plan';
 import { brickUV, loadTexture } from './mainStreetAssets';
+import { URBM_ON, windowUV, glassHero } from './urbanDetail';
 import { civicMaterial, setCivicNight } from './civicAssets';
 
 export const HERO_ON = typeof location === 'undefined' || new URLSearchParams(location.search).get('hero') !== '0';
@@ -131,7 +132,7 @@ export class CivicHero {
     gltf.scene.traverse((o) => {
       const me = o as THREE.Mesh;
       if (!me.isMesh) return;
-      brickUV(me.geometry); me.geometry.computeBoundingSphere();
+      brickUV(me.geometry); if (URBM_ON) windowUV(me.geometry, glassHero); me.geometry.computeBoundingSphere();
       geo.set(o.name, me.geometry);
     });
     const maps = { bc, bn, ao: null };

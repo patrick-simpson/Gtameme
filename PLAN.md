@@ -88,6 +88,44 @@ pause card shows it already).
    out of the sight line (in progress with M3).
 5. **A reset button** ("Start over" on the pause card, and hold Backspace) (in
    progress with M3).
+### Fixes, U4: Main St, civic, riverfront and houses look real: Dec 10, ET
+
+Builder Opus. Owner item 3. Files: `src/world/urbanDetail.ts` (new `urbanModelHook`, `windowUV`, `glassBld` / `glassHouse` /
+`glassHero`, `URBM_ON`), `mainStreetAssets.ts` (buildingMaterial calls the hook; shop rooms dimmer by day; plate glass),
+`civicAssets.ts`, `civicHero.ts`, `riverfrontAssets.ts`, `houseAssets.ts` (call it / mark panes). No .glb re-exported
+(check.mjs 49 OK), no new texture, no new attribute, draw calls unchanged (617 on the A/B views, 671 high / 523 phone shots).
+What they lacked (before pictures): clean flat brick and clapboard; every pane a flat dark (Main St, mill, hall) or flat
+blue (houses, churches) card, which at night was a flat lamp-coloured card; shop interiors lit as bright as the street by
+day behind a milky 30% film; no grime at the foot of the walls; phones (level 2 only) showed every window and shopfront as a
+black hole. The mainland roads and sidewalks already had unit 8's worn asphalt and slabs (shared materials): nothing to do.
+How: the models have no glass material and no pane UVs, so `windowUV()` finds panes at load (buildings.py GLASS_DARK by
+colour ratio + lit-range alpha; houses.py by alpha; civic_hero.py GLASS 0x4d6072 by ratio, stained glass excluded) and
+writes each pane's own 0..1 coordinate + a room number into the `uv` the brick/siding maps use (uv.x > 150 = a pane; the
+maps read a still point there). The shader gets the pane's size in metres from screen derivatives against the
+camera-relative position (signed: mirrored Main St placements and mirrored houses work), so rooms need nothing else.
+Walls: one fetch of detail.webp stretched down the wall (rain streaks + weathered tone), grime over the bottom metre
+(vertex-height varying), high: aggregate grain on plain stone/trim inside 35 m. Panes: dielectric glass with the town's
+reflection by fresnel; interior-mapped room (urbInterior inside 35 m, urbRoomLite to 120 m, a tone beyond); at night the
+material's own rule (Main St's lamp / screen / dark, civic's litp, houses' lit alpha) lights the room, so the same
+windows are lit. Shopfronts: the real rooms behind the glass at 42% by day; the glass is dark plate with fresnel opacity
+(0.5 straight on -> 0.94 at a glance by day, 0.14 at night). Phones (level 2, low): the cheap room plus a painted sky
+reflection and the grime band, no fetches. `?urbm=0` (and `?urb=0`) A/B; `?urbmx=room,streak,grain` probe.
+GPU (EXT_disjoint_timer_query, scratch/town18/gpu.mjs, interleaved boots, median of 40 frames, 1920x1080, Iris Xe):
+high, 3 rounds (before the last two trims): Main St 15.86 -> 16.26 ms (+0.40, spread 0.05-0.08), Main St close 18.37 ->
+18.63 (+0.26), houses 16.13 -> 16.25 (+0.12), mill 14.55 -> 14.76 (+0.21). Final code, 2 rounds: Main St +0.35
+[15.83-15.93 vs 16.23-16.24], close +0.43, houses +0.06, mill +0.20. Over the 0.3 target on the Main St views by
+~0.05-0.1 ms. Found on the way: a derivative (dFdx, textureGrad with dFdx) inside a branch makes ANGLE/D3D flatten it
+(both sides run); derivatives now sit outside. Phones (low, --mobile 844x390, 2 rounds): +0.04 to +0.06 ms.
+Tests: fire/*.mjs (8) --noshots, fx/effects, fuel/fuel (one crash on the first run, ALL PASS on the rerun), touch/overlap
+ALL PASS; boots errors [] at high, q=low, mainland medium, --mobile; tsc clean; models check 49 OK.
+Pictures scratch/town18/: before/, after/ (high), before_low_phone/, after_low_phone/; cmp_*.png and cmp_phone_*.png side by
+side; crops_day.png, crops_before_after.png (church, mill at night, houses at night); scratch/town18/shots.mjs takes them.
+Remaining gap (honest): next to a street photo the brick still reads clean and even (streaks are faint, no soot under
+cornices, no efflorescence, no brick colour variation by building); rooms are generic boxes (no lamps or people moving);
+shop windows show the modelled rooms but little reflection of the street opposite (one cube map); wide windows on phones
+get curtains like a house's; the Main St views cost ~0.35 ms, a little over target (dropping the full room for the lite one
+everywhere or the streak fetch on medium would buy it back).
+
 ### Fixes, U8: fuel, charge and filling stations: Dec 10, ET
 
 Builder Opus. Owner: "I want cars and the EV to need fuel and battery charge." New `src/game/fuel.ts` (the rules, prices,

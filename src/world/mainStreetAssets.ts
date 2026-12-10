@@ -22,6 +22,7 @@ import { loadKtx } from '../core/ktx';
 import { progress } from './progress';
 import { BRIDGE_SPANS } from './plan';
 import { STREETS_NEW } from './streets';
+import { URBM_ON, urbanModelHook, windowUV, glassBld } from './urbanDetail';
 
 export interface MSDesign { w: number; D: number; top: number; HS: number; signs: number[][] }
 
@@ -68,6 +69,11 @@ interface Placement { name: string; m: THREE.Matrix4 }
 export interface MSPiece { name: string; s0: number; s1: number; depth: number; d: MSDesign; sx: number; mirror: boolean }
 
 const NIGHT = { value: 0 };
+/** The preset, for the shared material (set by whichever model loader runs first: they all see the same game). */
+let LOW = false, HI = false;
+export function modelQuality(name: string): void { LOW = name === 'low'; HI = name === 'high'; }
+export const modelLite = (level: number): boolean => level === 2 && LOW;
+export const modelHi = (): boolean => HI;
 
 export interface BrickMaps { bc: THREE.Texture | null; bn: THREE.Texture | null; ao: THREE.Texture | null }
 
@@ -111,6 +117,10 @@ export function buildingMaterial(level: number, maps: BrickMaps, night: { value:
   // more the blue of a screen, the rest are dark. The fascia over a shopfront (Main St only) takes a wash from above,
   // as from the lamps over a sign board, so the names read at night.
   const fascia = key === 'mainst' ? '1.0' : '0.0';
+  // Fixes U4: the street treatment (urbanDetail.ts urbanModelHook): weathered walls, rooms behind the panes. A level
+  // without the brick maps still needs its uv (the panes' coordinates) in the fragment shader.
+  if (URBM_ON && !m.map) m.defines = { ...m.defines, USE_UV: '' };
+  const lite = modelLite(level);
   m.onBeforeCompile = (sh) => {
     sh.uniforms.uNight = night;
     sh.vertexShader = sh.vertexShader
@@ -140,6 +150,14 @@ export function buildingMaterial(level: number, maps: BrickMaps, night: { value:
         totalEmissiveRadiance += uNight * band * vec3( 1.0, 0.86, 0.66 ) * diffuseColor.rgb * 0.5;
       }
       #endif`);
+    if (!URBM_ON) return;
+    // A shop's room by day: dimmer than the street outside, as a real one looks through its window (the eye is set for
+    // daylight); at night it is lit as before.
+    if (key === 'mainst') sh.fragmentShader = sh.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
+      #ifdef USE_COLOR_ALPHA
+      if ( vColor.a > 0.85 && vColor.a < 0.99 && vRoom.y < 3.6 ) diffuseColor.rgb *= mix( 0.42, 1.0, uNight );
+      #endif`);
+    urbanModelHook(sh, { lite, hi: HI, glow: 12 });
   };
   m.customProgramCacheKey = () => key + level;
   return m;
@@ -173,6 +191,7 @@ export class MainStreet {
   /** `env`: the reflection map the town's own materials use (the scene has none of its own). */
   constructor(private game: Game, parent: THREE.Object3D, private env: () => THREE.Texture | null) {
     this.low = game.quality.name === 'low';
+    modelQuality(game.quality.name);
     this.group.name = 'main-street-models';
     parent.add(this.group);
   }
@@ -264,13 +283,28 @@ export class MainStreet {
       if (!mesh.isMesh) return;
       const g = mesh.geometry;
       if (o.name.endsWith('_0') && g.getAttribute('uv')) { g.setAttribute('uv1', g.getAttribute('uv')); g.deleteAttribute('uv'); }
-      if (!o.name.endsWith('g')) brickUV(g);
+      if (!o.name.endsWith('g')) { brickUV(g); if (URBM_ON) windowUV(g, glassBld); }
       g.computeBoundingSphere();
       geo.set(o.name, g);
     });
     const maps = { bc, bn, ao };
     const mat = [this.material(0, maps), this.material(1, maps), this.material(2, maps)];
     this.glass = new THREE.MeshStandardMaterial({ color: 0x8fa3aa, roughness: 0.04, metalness: 0.2, transparent: true, opacity: 0.3, depthWrite: false });
+    if (URBM_ON) {
+      // Fixes U4: plate glass. By day it is mostly what it reflects (the street, the sky) at a glance and the dim shop
+      // straight on; at night the lit shop shows through. Dark, nearly clear glass rather than a milky film.
+      this.glass.color.setHex(0x161a1c); this.glass.metalness = 0.0; this.glass.roughness = 0.03;
+      this.glass.onBeforeCompile = (sh) => {
+        sh.uniforms.uNight = NIGHT;
+        sh.fragmentShader = 'uniform float uNight;\n' + sh.fragmentShader.replace('#include <opaque_fragment>', `{
+          float gv = 1.0 - saturate( dot( normalize( normal ), normalize( vViewPosition ) ) ), gv2 = gv * gv;
+          diffuseColor.a = mix( mix( 0.5, 0.14, uNight ), 0.94, gv2 * gv2 * gv );
+          outgoingLight *= 1.0 + 1.6 * ( 1.0 - uNight );
+        }
+        #include <opaque_fragment>`);
+      };
+      this.glass.customProgramCacheKey = () => 'msglass';
+    }
     for (const p of this.placed) {
       const lod = new THREE.LOD();
       lod.matrixAutoUpdate = false; lod.matrix.copy(p.m); lod.matrixWorldNeedsUpdate = true;
