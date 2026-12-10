@@ -38,6 +38,10 @@ if ( uSnow.x > 0.003 ) {
     sn = sn * 0.7 + 0.3 * sn2;
   }
   float c = uSnow.x;
+  #ifdef SNOW_SCALE
+    // A material's own say per pixel (vehicle.ts: none on a burnt-out car).
+    c *= SNOW_SCALE;
+  #endif
   #ifdef SNOW_ROAD
     c *= 0.62;
   #endif

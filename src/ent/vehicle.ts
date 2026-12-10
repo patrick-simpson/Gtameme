@@ -111,7 +111,7 @@ const NEAR_IN2 = 13 * 13, NEAR_OUT2 = 16 * 16, NEAR_MAX = 4;
  * development machine (frame 6.4 ms): a face costs about 4 ms, the blur rebuild about 5, so a refresh is seven
  * heavier frames; hence every four seconds at rest, and no oftener than every 1.5 s however fast the player drives.
  */
-const ENV_SIZE = 128, ENV_EVERY = 4, ENV_MOVE2 = 45 * 45, ENV_MIN = 1.5;
+const ENV_SIZE = (typeof location !== 'undefined' && +(new URLSearchParams(location.search).get('envsize') ?? 0)) || 256, ENV_EVERY = 4, ENV_MOVE2 = 45 * 45, ENV_MIN = 1.5;
 
 const _nearD = new Float32Array(NEAR_MAX), _nearC: (Car | null)[] = [null, null, null, null];
 
@@ -516,14 +516,127 @@ const LACQUER_SUN = chunk('lights_physical_pars_fragment', 'vec3 BRDF_GGX_Clearc
  * (sPale, below), it is a little over.
  */
 const LACQUER_STREET = chunk('lights_fragment_maps', 'USE_CLEARCOAT', 'clearcoatRadiance += getIBLRadiance( geometryViewDir, geometryClearcoatNormal, material.clearcoatRoughness );', `{
-      vec3 ccR = inverseTransformDirection( reflect( - geometryViewDir, geometryClearcoatNormal ), viewMatrix );
+      vec3 ccR = envBox( inverseTransformDirection( reflect( - geometryViewDir, geometryClearcoatNormal ), viewMatrix ), 0.0 );
       vec3 ccE = getIBLRadiance( geometryViewDir, geometryClearcoatNormal, max( material.clearcoatRoughness, 0.04 ) );
       float ccGnd = 1.0 - smoothstep( -0.07, 0.03, ccR.y );
-      float ccSat = mix( 0.45, 0.8, smoothstep( 0.1, 0.7, ccR.y ) ) - 0.15 * ccGnd;
+      float ccSat = 0.95 - 0.1 * ccGnd;
       ccE = mix( vec3( dot( ccE, vec3( 0.2126, 0.7152, 0.0722 ) ) ), ccE, ccSat );
-      ccE *= ( 1.0 - 0.4 * ccGnd ) * ( 1.0 + 0.9 * ( 1.0 - ccGnd ) * ( 1.0 - smoothstep( 0.0, 0.35, ccR.y ) ) );
-      clearcoatRadiance += ccE * mix( 1.25, 0.9, sPale );
+      ccE *= ( 1.0 - 0.3 * ccGnd ) * ( 1.0 + 0.4 * ( 1.0 - ccGnd ) * ( 1.0 - smoothstep( 0.0, 0.35, ccR.y ) ) );
+      clearcoatRadiance += ccE * mix( 2.4, 1.15, sPale );
     }`);
+
+/**
+ * Parallax for the street cube (high preset). The cube is one picture taken at one point; read as if it hung at
+ * infinity, every car in the street showed the same blurred street whatever its place, and nothing slid over the
+ * bodywork as a car moved. So the cube is treated as the inside of a box: walls where rays from the capture point met
+ * the buildings, the floor at the road, the lid far up in the sky. A reflected ray from the car's own surface is
+ * followed to the box and the cube is read in the direction of that point from where the cube was taken. The road
+ * then lies under each car's own flank, the storefronts across the street land where they should on a door and slide
+ * across it as the car rolls past them. Rough lobes keep the plain direction (their blur hides the error, and box
+ * edges show as seams there).
+ */
+const ENV_BOX = {
+  uEnvPos: { value: new THREE.Vector3() },
+  uEnvMin: { value: new THREE.Vector3(-1e4, -1e4, -1e4) },
+  uEnvMax: { value: new THREE.Vector3(1e4, 1e4, 1e4) },
+  uEnvBox: { value: 0 },
+};
+const ENV_DBG = typeof location !== 'undefined' && new URLSearchParams(location.search).get('envdbg') === '1';
+const ENV_BOX_FN = /* glsl */`
+uniform vec3 uEnvPos;
+uniform vec3 uEnvMin;
+uniform vec3 uEnvMax;
+uniform float uEnvBox;
+varying vec3 vEnvW;
+vec3 envBox( vec3 d, float rough ) {
+  if ( uEnvBox < 0.5 ) return d;
+  vec3 p = clamp( vEnvW, uEnvMin + 0.05, uEnvMax - 0.05 );
+  vec3 far = mix( uEnvMin, uEnvMax, step( 0.0, d ) );
+  vec3 t = abs( far - p ) / max( abs( d ), vec3( 1e-4 ) );
+  // Out through the lid (over the roofs): the sky, which is as far off from the car as from the capture point.
+  if ( d.y > 0.0 && t.y < min( t.x, t.z ) ) return d;
+  vec3 hit = p + d * min( t.x, min( t.y, t.z ) );
+  return normalize( mix( hit - uEnvPos, d, smoothstep( 0.2, 0.6, rough ) ) );
+}
+`;
+const ENV_BOX_PARS = chunk('envmap_physical_pars_fragment', 'vec3 getIBLRadiance', 'reflectVec = inverseTransformDirection( reflectVec, viewMatrix );',
+  'reflectVec = envBox( inverseTransformDirection( reflectVec, viewMatrix ), roughness );');
+if (!ENV_BOX_PARS.includes('envBox(')) console.warn('vehicle.ts: three.js changed its environment chunk; car reflections lose their parallax');
+
+/**
+ * The lacquer's curve. A real car's flank is a convex mirror: the sill looks down at the road, the shoulder up at
+ * the sky, and the panel bows along its length, so one door shows the whole street squeezed into it with the horizon
+ * a sharp line across it. The models' panels are nearly flat, and a flat door 15 m from a wall shows only a few
+ * meters of plain wall. So the coat (only) reads its reflection through a crowned normal: on the flanks tilted up
+ * with height above the waist and forward/back along the length; on the bonnet, roof and boot bowed side to side.
+ * Object space: +x across, +y up from the ground, +z forward.
+ */
+const CROWN_VS = /* glsl */`
+{
+  vec3 cn = normalize( objectNormal );
+  float cSide = smoothstep( 0.35, 0.75, abs( cn.x ) ), cTop = smoothstep( 0.55, 0.85, cn.y );
+  vec3 cv = vec3( 0.0, 1.1 * ( position.y - 0.72 ), 0.09 * position.z ) * cSide + vec3( 0.22 * position.x, 0.0, 0.04 * position.z ) * cTop;
+  #ifdef USE_INSTANCING
+    cv = mat3( instanceMatrix ) * cv;
+  #endif
+  vCrown = normalMatrix * cv;
+}
+`;
+
+/** Add the cube's parallax (ENV_BOX) to a car material's shader, after whatever else it does to it. */
+/**
+ * Chain one more step onto a car material's shader hook, and tag its program key. world/snowCover.ts hangs its own
+ * hook on every material's getter: the material's own hook is the one to chain, or the snow would go in twice.
+ */
+function chain(m: THREE.Material, tag: string, fn: (sh: THREE.WebGLProgramParametersWithUniforms) => void): void {
+  type Hook = THREE.Material['onBeforeCompile'];
+  const own = (m as unknown as { _obc?: Hook })._obc, snowy = !!Object.getOwnPropertyDescriptor(THREE.Material.prototype, 'onBeforeCompile')?.get;
+  const prev: Hook = own ?? (snowy ? () => undefined : m.onBeforeCompile), key = m.customProgramCacheKey.bind(m);
+  m.onBeforeCompile = (sh, r) => { prev.call(m, sh, r); fn(sh); };
+  m.customProgramCacheKey = () => key() + tag;
+}
+
+function boxed(m: THREE.Material): void {
+  chain(m, '|box', (sh) => {
+    Object.assign(sh.uniforms, ENV_BOX);
+    sh.vertexShader = 'varying vec3 vEnvW;\n' + sh.vertexShader.replace('#include <worldpos_vertex>', `#include <worldpos_vertex>
+      #ifdef USE_ENVMAP
+        vEnvW = worldPosition.xyz;
+      #else
+        vEnvW = vec3( 0.0 );
+      #endif`);
+    sh.fragmentShader = sh.fragmentShader.replace('#include <envmap_physical_pars_fragment>', ENV_BOX_FN + ENV_BOX_PARS);
+    if ((m as THREE.MeshPhysicalMaterial).isMeshPhysicalMaterial) {
+      sh.vertexShader = 'varying vec3 vCrown;\n' + sh.vertexShader.replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\n' + CROWN_VS);
+      sh.fragmentShader = 'varying vec3 vCrown;\n' + sh.fragmentShader.replace('#include <clearcoat_normal_fragment_maps>',
+        '#include <clearcoat_normal_fragment_maps>\nclearcoatNormal = normalize( clearcoatNormal + vCrown * float( gl_FrontFacing ) );');
+    }
+    // ?envdbg=1: the cars show only what they reflect of the cube (the coat's picture where there is one), dimmed.
+    if (ENV_DBG) sh.fragmentShader = sh.fragmentShader.replace('#include <opaque_fragment>', `outgoingLight = reflectedLight.indirectSpecular * 0.12;
+      #ifdef USE_CLEARCOAT
+        outgoingLight = clearcoatRadiance * 0.12;
+      #endif
+      #include <opaque_fragment>`);
+  });
+}
+
+/**
+ * A burnt-out car's glass and fittings at every preset (phones too, where the damage shader is off): the paint's
+ * per-car number (aDirt, finish 3; see sheen's dirt) is handed to the glass and the detail mesh as well. Glass goes
+ * to the black of a gutted cabin seen through empty frames, with a little grey ash; chrome, rubber and plastic to
+ * matte soot; lamps out. Snow does not settle on a wreck that was burning (SNOW_SCALE, world/snowCover.ts).
+ */
+function burnable(m: THREE.Material, part: 'glass' | 'detail'): void {
+  chain(m, '|burn', (sh) => {
+    sh.vertexShader = 'attribute float aDirt;\nvarying float vBurnt;\n' + sh.vertexShader.replace('#include <project_vertex>', `#include <project_vertex>
+      vBurnt = step( 2.5, floor( aDirt * 0.5 ) );${part === 'detail' ? '\n      vPbr = mix( vPbr, vec3( 0.92, 0.0, 0.0 ), vBurnt );' : ''}`);
+    sh.fragmentShader = '#define SNOW_SCALE ( 1.0 - vBurnt )\nvarying float vBurnt;\n' + sh.fragmentShader
+      .replace('#include <color_fragment>', `#include <color_fragment>
+      diffuseColor.rgb = mix( diffuseColor.rgb, ${part === 'glass' ? 'vec3( 0.012, 0.011, 0.01 )' : 'vec3( 0.028, 0.025, 0.022 ) * ( 0.7 + 0.6 * fract( sin( dot( floor( vViewPosition.xy * 9.0 ), vec2( 12.9898, 78.233 ) ) ) * 43758.5453 ) )'}, vBurnt );`)
+      .replace('#include <opaque_fragment>', `${part === 'glass' ? 'outgoingLight = mix( outgoingLight, vec3( 0.006, 0.0055, 0.005 ) + diffuseColor.rgb * 0.15, vBurnt );' : ''}
+      #include <opaque_fragment>`);
+  });
+}
 
 /** The dust and road grime (sheen's `dirt`): sDirt, 0 to 1, and the colour it leaves. */
 const GRIME = `
@@ -531,7 +644,7 @@ float sDirt = min( 1.0, vDirt * ( 0.75 + 2.2 * ( 1.0 - sAo ) ) );
 float gLow = 1.0 - smoothstep( 0.18, 0.62, vChP.y );
 float gStreak = chN( vec3( vChP.x * 3.0, vChP.y * 1.3, vChP.z * 9.0 ) ) * 0.5 + 0.5;
 sDirt = min( 1.0, sDirt * ( 0.65 + 0.7 * gStreak ) * ( 1.0 + 0.6 * gLow ) );
-diffuseColor.rgb = mix( diffuseColor.rgb, mix( vec3( 0.3, 0.26, 0.2 ), vec3( 0.13, 0.12, 0.105 ), gLow ), sDirt * 0.6 );`;
+diffuseColor.rgb = mix( diffuseColor.rgb, mix( vec3( 0.3, 0.26, 0.2 ), vec3( 0.13, 0.12, 0.105 ), gLow ), sDirt * 0.6 * ( 0.5 + 0.5 * gLow ) );`;
 /** Value noise for the grime and the burnt-out paint (object space, meters). */
 const CHAR_NOISE = `
 float chH(vec3 p) { p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
@@ -603,7 +716,9 @@ function sheen(mat: THREE.MeshStandardMaterial, sky: { value: THREE.Color }, key
         // the coat's own picture. A dark base under lacquer gives back about a third of that.
         float sPale = smoothstep( 0.03, 0.3, max( diffuseColor.r, max( diffuseColor.g, diffuseColor.b ) ) );
         material.specularColor *= mix( 0.3, 1.0, sPale );
-        material.specularF90 = mix( 0.3, 1.0, sPale );`);
+        material.specularF90 = mix( 0.3, 1.0, sPale );
+        // Under a mirror-true coat (the cube now lies where the street is) a dark paint reads deeper than bare.
+        material.diffuseColor *= mix( 0.8, 1.0, sPale );`);
       // After the maps and before the clearcoat takes its own copy of the smooth normal: the lacquer stays a mirror.
       if (flake) fs = fs.replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
         {
@@ -631,7 +746,7 @@ function sheen(mat: THREE.MeshStandardMaterial, sky: { value: THREE.Color }, key
         }`);
     }
     sh.vertexShader = vs;
-    sh.fragmentShader = 'uniform vec3 uSky;\n' + (grad > 0 ? 'varying float vSky;\n' : '') + (dirt ? 'varying float vDirt;\nvarying float vFin;\nvarying vec3 vChP;\n' + CHAR_NOISE : '') + (flake ? 'varying vec3 vObj;\n' : '') + fs.replace('#include <opaque_fragment>', `{
+    sh.fragmentShader = 'uniform vec3 uSky;\n' + (grad > 0 ? 'varying float vSky;\n' : '') + (dirt ? '#define SNOW_SCALE ( 1.0 - sChar )\nvarying float vDirt;\nvarying float vFin;\nvarying vec3 vChP;\n' + CHAR_NOISE : '') + (flake ? 'varying vec3 vObj;\n' : '') + fs.replace('#include <opaque_fragment>', `{
       float sF = 1.0 - abs(dot(normalize(normal), normalize(vViewPosition)));
       float sUp = max(inverseTransformDirection(normal, viewMatrix).y, 0.0);
       outgoingLight += uSky * (0.3 + 0.7 * sAo) * (${base.toFixed(3)} + ${fres.toFixed(3)} * sF * sF * sF + ${up.toFixed(3)} * sUp${grad > 0 ? ` + ${grad.toFixed(3)} * vSky * vSky` : ''})${dirt ? ' * (1.0 - sChar)' : ''};
@@ -677,18 +792,44 @@ function detailMaterial(maps: CarMaps | null = null, relief = true): THREE.MeshS
         .replace('#include <normal_fragment_maps>', NORMAL_RG)
         .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb *= 0.22 + 0.78 * texture2D( aoMap, vAoMapUv ).r;');
     }
-    sh.vertexShader = 'attribute vec3 aPbr;\nattribute vec4 aLamp;\nattribute vec3 aLamp2;\nvarying vec3 vPbr;\n' + sh.vertexShader.replace('#include <begin_vertex>',
+    sh.vertexShader = 'attribute vec3 aPbr;\nattribute vec4 aLamp;\nattribute vec3 aLamp2;\nvarying vec3 vPbr;\nvarying vec4 vLp;\n' + sh.vertexShader.replace('#include <begin_vertex>',
       `#include <begin_vertex>
       float lk = aPbr.z;
+      vLp = vec4(position, lk);
       vPbr = vec3(aPbr.xy, lk < 0.5 ? 0.0 : lk < 1.5 ? aLamp.x : lk < 2.5 ? aLamp.y : lk < 3.5 ? aLamp.z : lk < 4.5 ? aLamp.w : lk < 5.5 ? aLamp2.x : lk < 6.5 ? aLamp2.y : aLamp2.z);`);
-    sh.fragmentShader = 'varying vec3 vPbr;\n' + sh.fragmentShader
+    sh.fragmentShader = 'varying vec3 vPbr;\nvarying vec4 vLp;\n' + sh.fragmentShader
       .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = vPbr.x;')
       .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = vPbr.y;')
-      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += diffuseColor.rgb * vPbr.z;');
+      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n' + LAMP_LENS);
   };
   mat.customProgramCacheKey = () => (maps ? 'cardetail-maps' : 'cardetail');
   return mat;
 }
+
+/**
+ * A lit lens is not an even sheet of colour. Behind a head lamp's glass sit chrome bowls, each with a white-hot
+ * source at its heart; behind a tail lamp, rows of segments. Drawn here in the lens's own plane (object x across,
+ * y up; the lenses face forward or back) as cells about 11 cm across, a hot core in each and a dimmer bowl round
+ * it, the dark rim between them reading as the reflector's edge; tail and brake lenses as bars 3.5 cm apart. The
+ * glow sprites and the bloom then bleed from the cores, as a camera sees a lamp. Unlit lenses keep the model's look.
+ */
+const LAMP_LENS = `{
+  float lLv = vPbr.z, lK = vLp.w, lPat = 1.0;
+  if ( lLv > 0.01 ) {
+    if ( lK > 0.5 && lK < 1.5 || lK > 6.5 ) {
+      vec2 lc = fract( vec2( vLp.x, vLp.y - 0.02 ) / 0.11 ) - 0.5;
+      float lr = length( lc );
+      lPat = 0.35 + 0.55 * ( 1.0 - smoothstep( 0.18, 0.46, lr ) ) + 0.9 * exp( - lr * lr * 70.0 );
+    } else if ( lK > 1.5 && lK < 4.5 ) {
+      float ls = fract( vLp.y / 0.035 );
+      lPat = 0.5 + 0.85 * smoothstep( 0.12, 0.35, ls ) * ( 1.0 - smoothstep( 0.62, 0.88, ls ) );
+      float lx = fract( vLp.x / 0.09 ) - 0.5;
+      lPat *= 0.8 + 0.45 * exp( - lx * lx * 18.0 );
+    }
+  }
+  // Capped: the half-float bloom chain overflowed to a black lens on the brightest cores.
+  totalEmissiveRadiance += min( diffuseColor.rgb * lLv * lPat, vec3( 4.0 ) );
+}`;
 
 /** three.js's normal-map chunk, reading a two-channel map: x and y from the picture, z from their length. */
 const NORMAL_RG = THREE.ShaderChunk.normal_fragment_maps.replace('vec3 mapN = texture2D( normalMap, vNormalMapUv ).xyz * 2.0 - 1.0;',
@@ -890,13 +1031,16 @@ export class Vehicles implements VehiclesApi {
     this.bodyMat = low ? this.paintMat : this.coat(null, false);
     this.bodyNear = low ? this.paintMat : this.coat(null, true);
     this.detailMat = this.mirror(detailMaterial(), 1.25);
-    // Near glass lets a little of the cabin through. Far glass and phones use the opaque tinted one.
+    // Near glass lets a little of the cabin through (a cabin is dark: lit only through its windows, so 13% of it, not
+    // 18%, reads as a real one does from outside). Far glass and phones use the opaque tinted one.
     this.paneMat = this.glassTintMat.clone();
-    this.paneMat.transparent = true; this.paneMat.opacity = 0.82;
+    this.paneMat.transparent = true; this.paneMat.opacity = 0.87;
     // A dielectric, so three.js gives it glass's own four percent; the old part-metal pane was a tinted mirror.
     if (local) { this.paneMat.metalness = 0; this.paneMat.roughness = 0.04; this.paneMat.color.setHex(0x0c1a24); }
     sheen(this.paneMat, this.sky, 'pane', 0.04 * k, 0.75 * k, 0.2 * k, 0.44 * k, 0, true);
     this.mirror(this.paneMat, 1.4);
+    for (const m of [this.glassMat, this.glassTintMat, this.paneMat]) burnable(m, 'glass');
+    burnable(this.detailMat, 'detail');
     this.dmgOn = !low && new URLSearchParams(location.search).get('dmg') !== '0';
     if (this.dmgOn) {
       damageShader(this.bodyMat, 'paint'); damageShader(this.bodyNear, 'paint'); damageShader(this.detailMat, 'detail');
@@ -919,7 +1063,7 @@ export class Vehicles implements VehiclesApi {
     }
     this.glow = new Sprites(1024, GLOW_VS, glowTexture(), 6);
     this.pool = new Sprites(160, POOL_VS, poolTexture(), 5);
-    this.shadow = new Sprites(160, GROUND_VS, shadowTexture(), 2, new THREE.Color(0x0b1322));
+    this.shadow = new Sprites(480, GROUND_VS, shadowTexture(), 2, new THREE.Color(0x0b1322));
     this.marks = new Sprites(MARKS, GROUND_VS, markTexture(), 3, new THREE.Color(0x0a0c11));
     this.smoke = new Sprites(PUFFS, PUFF_VS, puffTexture(), 7, this.smokeTint);
     // The marks are a ring that is always drawn whole; a slot not yet used is a quad of no width.
@@ -2122,11 +2266,43 @@ export class Vehicles implements VehiclesApi {
     // The town's pre-made reflection (world/townRefl.ts): low and medium's for good, high's until the live cube's first picture.
     const town = (this.game.sky as Game['sky'] | undefined)?.town?.texture ?? null;
     if (!this.envRT) { if (town) m.envMap = town; return m; }
+    if (!this.envMats.includes(m)) boxed(m);
     this.envMats.push(m);
     this.envBase.push(intensity);
     m.envMapIntensity = intensity * (1 - ENV_NIGHT * this.envNight);
     m.envMap = town ?? this.envRT.texture;
     return m;
+  }
+
+  private boxMin = new THREE.Vector3();
+  private boxMax = new THREE.Vector3();
+  /**
+   * The street round the cube's capture point as a box (ENV_BOX): along each way of the two world axes, three rays a
+   * little fanned out at shop-sign height, the middle distance of the three (a gap between buildings or a lamp post
+   * does not move a wall). Open ground reads as walls 150 m off, which is near enough to infinity for a car.
+   */
+  private envBoxAt(p: THREE.Vector3): void {
+    const col = this.game.col, gy = groundAt(p.x, p.z), d = [0, 0, 0];
+    const wall = (ax: number, az: number, y: number): number => {
+      for (let i = 0; i < 3; i++) {
+        const a = (i - 1) * 0.35, c = Math.cos(a), s = Math.sin(a);
+        d[i] = col.raycast(p.x, y, p.z, ax * c - az * s, 0, az * c + ax * s, 150) * c;
+      }
+      d.sort((x, z) => x - z);
+      return Math.max(3, d[1]);
+    };
+    // Walls are what still stands 4 m up (a kiosk, a rail or a parked truck is not a wall); the lid is the roofline,
+    // the highest of a few heights at which the walls that were found still stand. Over it the cube shows sky.
+    const W = [[-1, 0], [1, 0], [0, -1], [0, 1]], at = W.map(([x, z]) => wall(x, z, gy + 4));
+    let top = 0, n = 0;
+    for (let k = 0; k < 4; k++) {
+      if (at[k] > 120) continue;
+      let h = 4;
+      for (const y of [7, 10, 14, 20, 30]) { if (wall(W[k][0], W[k][1], gy + y) < at[k] * 1.3 + 3) h = y; else break; }
+      top += h; n++;
+    }
+    this.boxMin.set(p.x - at[0], gy, p.z - at[2]);
+    this.boxMax.set(p.x + at[1], gy + (n ? top / n : 12), p.z + at[3]);
   }
 
   /**
@@ -2150,6 +2326,7 @@ export class Vehicles implements VehiclesApi {
       this.envWait = ENV_EVERY; this.envAt.copy(focus);
       cc.position.set(focus.x, focus.y + 1.3, focus.z);
       cc.updateMatrixWorld(true);
+      this.envBoxAt(cc.position);
     }
     const prev = r.getRenderTarget(), auto = r.shadowMap.autoUpdate, hidden = this.envHidden;
     hidden.length = 0;
@@ -2166,6 +2343,9 @@ export class Vehicles implements VehiclesApi {
     hidden.length = 0;
     if (this.envFace === 6) {
       rt.texture.needsPMREMUpdate = true;
+      // The parallax box goes with the picture it was measured for.
+      ENV_BOX.uEnvPos.value.copy(cc.position); ENV_BOX.uEnvMin.value.copy(this.boxMin); ENV_BOX.uEnvMax.value.copy(this.boxMax);
+      ENV_BOX.uEnvBox.value = new URLSearchParams(location.search).get('envbox') === '0' ? 0 : 1;
       if (first) for (const m of this.envMats) if (m.envMap !== rt.texture) { m.envMap = rt.texture; m.needsUpdate = true; }
     }
     this.envMs = performance.now() - t0;
@@ -2232,6 +2412,7 @@ export class Vehicles implements VehiclesApi {
       const maps = low ? null : a.maps;
       if (maps && !this.texMats) {
         this.texMats = [this.coat(maps, true), this.mirror(detailMaterial(maps), 1.25), this.coat(maps, false), this.mirror(detailMaterial(maps, false), 1.25)];
+        burnable(this.texMats[1], 'detail'); burnable(this.texMats[3], 'detail');
         if (this.dmgOn) this.texMats.forEach((m, i) => damageShader(m, i & 1 ? 'detail' : 'paint'));
       }
       const tex = maps ? this.texMats : null;
@@ -2293,7 +2474,9 @@ export class Vehicles implements VehiclesApi {
     const paint = s.body[0], cols = dyn(s.cols, 3);
     paint.instanceColor = cols;
     s.dirt = new Float32Array(s.cap); s.dirtAttr = dyn(s.dirt, 1);
-    q.paint[0].setAttribute('aDirt', s.dirtAttr);
+    // The same per-car number goes to the glass and fittings: a burnt-out car's are drawn burnt (burnable()).
+    const dirtGeos = [q.paint[0], ...q.others.map((o) => o[0])];
+    for (const g of dirtGeos) g.setAttribute('aDirt', s.dirtAttr);
     s.wheels = make(q.wheel, true);
     const wcols = dyn(s.wcols, 3);
     s.wheels.instanceColor = wcols;
@@ -2301,7 +2484,7 @@ export class Vehicles implements VehiclesApi {
     const body = s.body, wheels = s.wheels, wm = wheels.instanceMatrix;
     flip.add(bodyMats, (x) => { for (const m of body) m.instanceMatrix = x as THREE.InstancedBufferAttribute; });
     flip.add(cols, (x) => { paint.instanceColor = x as THREE.InstancedBufferAttribute; });
-    flip.geo(q.paint[0], 'aDirt');
+    flip.add(s.dirtAttr, (x) => { for (const g of dirtGeos) g.setAttribute('aDirt', x); });
     flip.add(wm, (x) => { wheels.instanceMatrix = x as THREE.InstancedBufferAttribute; });
     flip.add(wcols, (x) => { wheels.instanceColor = x as THREE.InstancedBufferAttribute; });
     s.flips = [bodyMats, cols, s.dirtAttr, wm, wcols];
@@ -2485,6 +2668,17 @@ export class Vehicles implements VehiclesApi {
         if (a > 0.02) {
           const s = Math.sin(c.h), co = Math.cos(c.h), len = c.spec.length + 0.7;
           shadow.add(c.x, c.y + c.lift + 0.03, c.z, s * len, co * len, c.spec.width + 0.6, 0.46 * a);
+          // Within 40 m, where a car is big enough on screen to be seen sitting on the road: a tighter dark under the
+          // body and a small hard patch where each tyre meets the ground (the sun's shadow never darkens that seam,
+          // and without it a car reads as hovering a finger's breadth up). Same draw call.
+          if (d3 < 1600) {
+            const sp = c.spec, y = c.y + c.lift + 0.035, bl = sp.length * 0.84, h2 = sp.wheelbase / 2, t2 = sp.track / 2, pl = sp.wheelR * 1.45;
+            shadow.add(c.x, y, c.z, s * bl, co * bl, sp.width * 0.86, 0.3 * a);
+            for (let w = 0; w < 4; w++) {
+              const fa = w < 2 ? h2 : -h2, sd = w & 1 ? t2 : -t2;
+              shadow.add(c.x + s * fa + co * sd, y + 0.002, c.z + co * fa - s * sd, s * pl, co * pl, sp.wheelW * 1.7, 0.55 * a);
+            }
+          }
         }
       }
 

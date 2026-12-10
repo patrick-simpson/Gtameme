@@ -88,6 +88,26 @@ pause card shows it already).
    out of the sight line (in progress with M3).
 5. **A reset button** ("Start over" on the pause card, and hold Backspace) (in
    progress with M3).
+### Photorealism, unit 7b: car reflections with parallax, lit lenses, contact shadows, burnt glass on phones: Dec 10, ET
+
+Builder Opus. Shaders and sprites only (no models, textures or draw calls). `src/ent/vehicle.ts`: the high preset's
+street cube is 256 a face (was 128) and read with parallax (ENV_BOX): at each capture rays to the buildings 4 m up
+give a box (walls, road floor, roofline lid with sky above); every car material on the cube looks up its reflection
+from its own position, so the street lies where it should on each car and slides over it as it moves. The coat reads
+through a crowned normal (CROWN_VS: flanks look up above the waist and down below, roofs bowed) so a door carries a
+horizon line and a squeezed street, not a few meters of flat wall; coat greying/darkening relaxed, dark paints a
+little deeper under it, upper-body dust halved. Lit lenses: head lamps as bowls with hot cores, tail/brake as LED
+bars (LAMP_LENS, capped at 4 to stop a half-float bloom overflow). Contact: within 40 m a tighter body slab and four
+tyre patches in the existing shadow sprites (cap 160 -> 480). Burnt cars at every preset (phones too): aDirt shared
+with glass and detail (burnable(): black gutted glass, matte soot fittings, lamps out) and no snow on a burnt car
+(SNOW_SCALE hook in `world/snowCover.ts`). Near glass opacity 0.82 -> 0.87 (darker cabin). `?envbox=0`,
+`?envsize=128`, `?envdbg=1` for A/B. Frame time A/B (rafprobe, high, downtown) within noise.
+Pictures scratch/cars10/ (before/after summer, winter, phone; cmp_*.png; moving_0..3). Harness note: tests that
+teleport must step ~1.5 s of game time before shooting, or the cars reflect the spawn point (cars9 pictures did).
+Owed: still reads as a game car beside a photo: the models' flat panels and soft PMREM mip on rough lobes; no SSR;
+brake discs stay dark behind the spokes; interiors only dimmed by the glass, not shaded; head-lamp cells are a grid
+that ignores each lamp's outline; no winter salt grime; dents still blotches.
+
 ### Photorealism, unit 7: burnt-out cars look burnt, road grime, sharper paint: pushed Dec 10, ET
 
 Builder Opus. Shaders only (no models, textures or draw calls). `src/ent/carDamage.ts`: burnt flag (+512 on aDmh.w,
