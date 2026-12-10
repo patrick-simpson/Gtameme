@@ -21,6 +21,7 @@ import * as THREE from 'three';
 import type { Game } from '../core/game';
 import type { Person, Vehicle } from '../core/api';
 import type { FireHandle, P3 } from '../fx/particles';
+import { tankHit } from '../sim/fire';
 import type { Peds } from '../sim/peds';
 import type { RayHit } from '../world/collide';
 import { RNG, angleDiff, clamp, clamp01, damp, lerp } from '../core/util';
@@ -574,8 +575,13 @@ export class Weapons {
           st.car++; st.lastDmg = dmg * CAR_SHARE;
           fx.sparks(hx, hy, hz, this.hnx, this.hny + 0.4, this.hnz, 5, 5);
           // (Another player's car, or one of the town's shown here: whoever counts its health is told.)
-          if (this.net?.hitCar(v, dmg * CAR_SHARE)) { /* theirs */ }
-          else if (!(v as Wreckable).wreck) { v.health = Math.max(0, v.health - dmg * CAR_SHARE); this.mine.add(v); this.theirs.delete(v); }
+          // A round into the fuel tank (Dec 9, sim/fire.ts tankHit): now and then it lights. Never the Bolt: it has none.
+          const tank = !(v as Wreckable).wreck && v.health >= BURN_AT && tankHit(v, hx, hy, hz, rng.next());
+          if (tank) fx.sparks(hx, hy, hz, this.hnx, this.hny + 0.6, this.hnz, 14, 7);
+          const cd = tank ? Math.max(dmg * CAR_SHARE, v.health - BURN_AT + 1) : dmg * CAR_SHARE;
+          if (this.net?.hitCar(v, cd)) { /* theirs */ }
+          else if (!(v as Wreckable).wreck) { v.health = Math.max(0, v.health - cd); this.mine.add(v); this.theirs.delete(v); }
+          if (tank) g.hud.toast('You shot the fuel tank. That is the one part of a car you are not supposed to shoot.', 4);
           this.hitT = g.time; this.hitDown = false;
           if (v.driver === 'ai' && this.crimeT < 0.3) this.crime('shotVehicle', hx, hz, 0.5);
           break;
@@ -884,7 +890,10 @@ export class Weapons {
       let known = false;
       for (let k = 0; k < burns.length; k++) if (burns[k].v === v) { known = true; break; }
       if (known) continue;
-      burns.push({ v, fire: g.fx.emitters.fire(v.x, v.y + 1, v.z, 0.9), t: FUSE + this.rng.range(-0.8, 0.8), done: false });
+      // The Bolt burns as a battery does (Dec 9, sim/fire.ts): bigger, taller, white-blue.
+      const bat = v.spec.kind === 'bolt', fh = g.fx.emitters.fire(v.x, v.y + 1, v.z, bat ? 1.6 : 0.9);
+      fh.battery = bat ? 1 : 0;
+      burns.push({ v, fire: fh, t: FUSE + this.rng.range(-0.8, 0.8), done: false });
       if (told) continue;
       if (v.driver === 'ai') {
         // Whoever is at the wheel is out and running well before it goes up.
@@ -906,20 +915,21 @@ export class Weapons {
       const out = told && !b.done && ((!v.wreck && v.health >= BURN_AT) || (v.x - p.x) * (v.x - p.x) + (v.z - p.z) * (v.z - p.z) > FIRE_FAR * FIRE_FAR);
       if (gone || (b.done && b.t <= 0) || out) { f.stop(); burns.splice(k, 1); continue; }
       // Over the engine: the front third.
-      const s = Math.sin(v.h), c = Math.cos(v.h), at = b.done ? 0 : v.hl * 0.6;
-      f.x = v.x + s * at; f.z = v.z + c * at; f.y = v.y + v.spec.height * (b.done ? 0.5 : 0.62);
+      // (The Bolt's battery is under the floor: its fire is in the middle, low.)
+      const bat = v.spec.kind === 'bolt', s = Math.sin(v.h), c = Math.cos(v.h), at = b.done || bat ? 0 : v.hl * 0.6;
+      f.x = v.x + s * at; f.z = v.z + c * at; f.y = v.y + v.spec.height * (b.done ? 0.5 : bat ? 0.4 : 0.62);
       if (b.done) continue;
       // Put out before it went up (the Fire Department's water, sim/fire.ts): the fire goes and the fuse with it.
       if (!told && v.health >= BURN_AT) { f.stop(); burns.splice(k, 1); continue; }
       if (told) {
         // Its owner's browser lights the fuse and says when: from then it burns out here as it does there.
-        if (v.wreck) { b.done = true; b.t = 9; f.scale = 1.5; }
+        if (v.wreck) { b.done = true; b.t = 9; f.scale = v.spec.kind === 'bolt' ? 2.2 : 1.5; }
         continue;
       }
       if (b.t > 0) continue;
 
       b.done = true; b.t = 9;
-      f.scale = 1.5;
+      f.scale = v.spec.kind === 'bolt' ? 2.2 : 1.5;
       const inside = v.driver === 'player';
       charCar(v);
       const byPlayer = this.mine.has(v);

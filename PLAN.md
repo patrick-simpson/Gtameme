@@ -88,6 +88,24 @@ pause card shows it already).
    out of the sight line (in progress with M3).
 5. **A reset button** ("Start over" on the pause card, and hold Backspace) (in
    progress with M3).
+### Fire part two, unit 1 of 5: cars catch fire four new ways, the Bolt's battery fire: pushed Dec 9, evening ET
+
+Brief `tools/briefs/fire-dec9.md` (owner: all four ignition ways; Molotov AND flamethrower; Blender/Krita welcome).
+Builder Opus. `src/sim/fire.ts`, `src/ent/weapons.ts` (tankHit hook, Bolt flame), `src/fx/particles.ts`
+(FireHandle.battery jets, oilSmoke), `tools/fire/ignite.mjs` (new, 23 checks), `tools/fire/net.mjs` (+2 guest checks).
+- Hard crash: head-on (front third) at >= 34 m/s closing, chance rising to 60%; fall landing >= 18 m/s. Sets health
+  just under BURN_AT so the weapons' burn/fuse/blast path runs.
+- Heat now reaches ANY car (moving, occupied, the player's); inside the flames 4x. Fire engines skipped.
+- Fuel tank: rear 45%, low hit, 8%; never bolt/bike/scooter/boats/train.
+- Overheat: driven car under 40 health driven hard: smoke + toast at 2.5 s, flames at 8 s; easing off cools.
+- Bolt: battery jets (white-blue, from under the floor), scale 1.6-2.2 vs 0.9-1.5, heat 7.5 m gap at 2.2x, douse 6x
+  (27 s), lingers 240 s, certain relight 6-11 s after the first douse (second douse 1.4x).
+- Multiplayer: each browser lights only cars it owns (host: town; everyone: their own car). Protocol unchanged.
+Checks: tsc clean, ignite.mjs / spread.mjs / net.mjs ALL PASS, boots q=high and q=low errors [], lead's verify.ps1.
+Owed: a baked flipbook for the battery flames (still particle blobs); a burning guest car does not heat host cars or
+leave a lingering blaze; guests treat shown wrecks as hot for 30 s (a guess); double toast possible when your own car
+catches; player took unexplained damage in the Bolt test scene (probably the blasts).
+
 ### Models, Dec 7: audit, model check, houses half the download, Main St lighter: pushed Dec 7, morning ET
 
 Brief `tools/briefs/models-dec7.md` (owner: do all of it, builder + checker, Haiku checks from unit 2, up to two units in

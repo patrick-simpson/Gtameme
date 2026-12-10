@@ -57,6 +57,30 @@ try {
     };
   }, [spot.x, spot.z]);
   const alight = await wait(async () => (await guestView()).alight, 30000, 200);
+  // Dec 9: the guest's OWN car is the guest's to light. Parked nose to tail with the host's burning car, it warms; a shown
+  // car is never lit from the guest; its own car can be, and the host is shown that fire.
+  const own = await guest.page.evaluate(async ([x, z]) => {
+    const G = window.__game, g = G.game, f = g.systems.find((s) => s.tag === 'fire');
+    const lit = g.vehicles.list.find((v) => Math.hypot(v.x - x, v.z - z) < 3);
+    if (!lit) return { none: true };
+    const ax = lit.x - Math.sin(lit.h) * 5.3, az = lit.z - Math.cos(lit.h) * 5.3;
+    g.player.teleport(ax + 3, az, 0);
+    const v = g.vehicles.spawn('hatch', ax, az, lit.h);
+    G.drive(v.id);
+    const h0 = v.health;
+    await new Promise((r) => setTimeout(r, 2500));
+    const h1 = v.health;
+    const shownLit = f.ignite(lit, 'crash');
+    const mine = f.ignite(v, 'crash');
+    return { h0, h1: +h1.toFixed(1), shownLit, mine, now: +v.health.toFixed(1) };
+  }, [spot.x, spot.z]);
+  check(own.h1 < own.h0 && !own.shownLit && own.mine && own.now < 20, "guest: its own car warms beside the host's fire and can be lit there; a shown car never", JSON.stringify(own));
+  const hostSees = await wait(async () => (await host.page.evaluate(([x, z]) => {
+    const g = window.__game.game, w = g.systems.find((s) => typeof s.burnInfo === 'function');
+    return w.burnInfo().some((b) => b.told && Math.hypot(b.x - x, b.z - z) < 12);
+  }, [spot.x, spot.z])), 15000, 200);
+  check(!!hostSees, "the host is shown the guest's own car alight");
+  await guest.page.evaluate(() => { const g = window.__game.game; if (g.player.vehicle) g.player.exit(); });
   check(!!alight, 'the guest sees the host\'s parked car alight');
   const wreck = await wait(async () => (await guestView()).wreck, 40000);
   check(!!wreck, 'the guest sees it burnt out');

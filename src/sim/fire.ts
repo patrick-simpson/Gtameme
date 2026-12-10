@@ -21,6 +21,23 @@
 // burning parked car to the traffic so it is sent), and the engine is an ordinary car in vehicles.list. The lingering wreck
 // blazes, the grass, the crew and the water are drawn on the host only (no new frame: PROTOCOL_VERSION is unchanged). A
 // guest runs none of this.
+//
+// CATCHING FIRE (Dec 9, part two). Four new ways a car goes up besides bullets and blasts, each by the weapons' rules (health
+// put under BURN_AT, so the driver runs out and the fuse runs as ever), each a chance and never while the fire cap is full:
+//  - a hard crash: a head-on hit (the front third struck) at a closing speed over CRASH_MIN, or a landing from a big fall
+//    (FALL_MIN m/s down), lights the car even from full health; the odds climb with the speed;
+//  - heat: every blaze and burning car now warms ANY car beside it, moving or not, the player's too; driving through the
+//    flames themselves warms THROUGH times as fast;
+//  - the fuel tank: a round into the low rear of a petrol car (ent/weapons.ts asks tankHit) lights it now and then;
+//  - the engine: a car under HOT_AT health driven hard (throttle down, going fast) for a few seconds smokes black, warns,
+//    then bursts into flame. Ease off and it cools.
+// THE BOLT (kind 'bolt') burns as a lithium battery: a bigger, taller fire with white-blue jets from under the floor
+// (fx/particles.ts FireHandle.battery), heats harder and farther, takes BOLT_DOUSE times the water, lingers longer as a
+// wreck, and the first time the crew puts it out it only seems out: it hisses a few seconds and goes up again. The second
+// time the crew knows, and stays on it longer.
+// Who decides: the browser that counts the car. The host (or a browser alone) for the town's cars; a guest for its own car
+// (crash, overheat, and the heat of the burning cars it is shown). A shown car (v.shared, or another player's) is never lit
+// here, so nothing is lit twice; its health travels as before.
 
 import * as THREE from 'three';
 import type { Game } from '../core/game';
@@ -57,10 +74,50 @@ const ENGINE_KIND = 'tow' as const;
  */
 const ENGINE_PAINT = 15;
 
+/** Crash: closing speed (m/s) from which a head-on hit can light a car; the odds reach CRASH_P at CRASH_MIN + CRASH_SPAN. */
+const CRASH_MIN = 34, CRASH_SPAN = 26, CRASH_P = 0.6;
+/** A fall: landing speed (m/s down, about a 16 m drop) from which a car can light; the same odds over FALL_SPAN. */
+const FALL_MIN = 18, FALL_SPAN = 12;
+/** A round into the fuel tank lights it this often. */
+const TANK_P = 0.08;
+/** Kinds with no petrol tank to shoot (the Bolt is electric) or none worth the name. */
+const NO_TANK = new Set(['bolt', 'bike', 'scooter', 'speedboat', 'jetski', 'train']);
+/** Overheating: under this health, driven hard; smoke after SMOKE_AFTER s of it, flames at FLAME_AFTER. */
+const HOT_AT = 40, SMOKE_AFTER = 2.5, FLAME_AFTER = 8;
+/** Inside the flames themselves (no gap at all) a car warms this many times as fast. */
+const THROUGH = 4;
+/** The Bolt's battery fire: flame size, heat reach (gap, m) and rate, water it takes (times a wreck's), how much longer it lingers. */
+const BOLT_SCALE = 1.9, BOLT_HEAT_R = 7.5, BOLT_HEAT_RATE = 2.2, BOLT_DOUSE = 6, BOLT_LIFE = 1.6;
+/** Seconds a doused Bolt hisses before it goes up again; the second time the crew stays this much longer. */
+const RELIGHT_MIN = 6, RELIGHT_SPAN = 5, RELIGHT_MORE = 1.4;
+
+/** Set by the FireDept: is the fire cap reached? (ent/weapons.ts asks tankHit, which asks this.) */
+let capFull = (): boolean => false;
+
+/**
+ * ent/weapons.ts: a round hit car v at (hx, hy, hz); r is a 0..1 roll. True if it went into the fuel tank and lit it (the
+ * caller puts the car under BURN_AT). The tank is low in the back of a petrol car.
+ */
+export function tankHit(v: Vehicle, hx: number, hy: number, hz: number, r: number): boolean {
+  if (NO_TANK.has(v.spec.kind) || v.wreck || v.sunk || r >= TANK_P || capFull()) return false;
+  const dx = hx - v.x, dz = hz - v.z, along = dx * Math.sin(v.h) + dz * Math.cos(v.h);
+  return along < -v.hl * 0.45 && hy < v.y + v.spec.height * 0.6;
+}
+
+type Why = 'crash' | 'fall' | 'tank' | 'overheat' | 'heat';
+
 type BlazeKind = 'wreck' | 'grass';
 interface Blaze {
   kind: BlazeKind; x: number; y: number; z: number; v: Vehicle | null; fire: FireHandle;
   life: number; age: number; water: number; gen: number; sparkT: number; truck: Truck | null;
+  /** The Bolt's battery fire. */
+  battery: boolean;
+  /** Water it takes to go out (seconds of one hose), its flame size. */
+  need: number; base: number;
+  /** A battery that only seems out: seconds left before it goes up again (0: burning). */
+  smoulder: number;
+  /** Times it has gone up again. */
+  relit: number;
 }
 interface Hose { p: Person; dx: number; dz: number; on: boolean }
 interface Truck {
@@ -82,7 +139,16 @@ export class FireDept {
   readonly trucks: Truck[] = [];
   /** For audio/trouble.ts: the engines with their bars going, in the police units' shape. */
   readonly units: { v: Vehicle; state: string }[] = [];
-  readonly stats = { lit: 0, spread: 0, grass: 0, dispatched: 0, arrived: 0, doused: 0, saved: 0, gone: 0 };
+  readonly stats = {
+    lit: 0, spread: 0, grass: 0, dispatched: 0, arrived: 0, doused: 0, saved: 0, gone: 0,
+    crash: 0, fall: 0, tank: 0, overheat: 0, heat: 0, smoke: 0, relit: 0, seemsOut: 0,
+  };
+  /** Overheating, per car: seconds driven hard (cools when eased off). */
+  private readonly hot = new WeakMap<Vehicle, number>();
+  /** Guest: when a shown wreck was first seen (it is taken to burn a while). */
+  private readonly wreckSeen = new WeakMap<Vehicle, number>();
+  private smokeT = 0;
+  private toldHot = false;
   private readonly rng = new RNG(4471);
   private readonly seen = new WeakSet<Vehicle>();
   private readonly bars: Beacons;
@@ -101,6 +167,58 @@ export class FireDept {
     this.drops = new THREE.InstancedMesh(new THREE.SphereGeometry(0.11, 6, 4), mat, DROPS * 4);
     this.drops.count = 0; this.drops.frustumCulled = false;
     game.scene.add(this.drops);
+    capFull = () => this.full();
+    game.on('impact', (e) => this.onImpact(e.vehicle, e.speed, e.other, e.x, e.z));
+  }
+
+  /** Is the cap reached? (A guest counts the cars it is shown alight, and its own.) */
+  private full(): boolean { return this.burning() >= MAX_BLAZES; }
+
+  /** Is this car this browser's to light? (The host's or a lone browser's town cars; anybody's own car.) */
+  private mine(v: Vehicle): boolean {
+    if (v.shared || v.wreck || v.sunk || v.removed || (v as { puppet?: boolean }).puppet) return false;
+    if (this.guest()) return v === this.game.player.vehicle || !!v.held || !!v.lent;
+    return true;
+  }
+
+  /**
+   * Light a car by the weapons' rules: its health goes under BURN_AT, so its driver gets out and it goes up as any car
+   * does. For the tests too. Returns false if it was not this browser's to light, already alight, or the cap is full.
+   */
+  ignite(v: Vehicle, why: Why): boolean {
+    if (!this.mine(v) || v.health < BURN_AT || this.full()) return false;
+    v.health = BURN_AT - 1 - this.rng.next() * 3;
+    this.stats[why]++;
+    const g = this.game;
+    if (v === g.player.vehicle) {
+      g.hud.toast(v.spec.kind === 'bolt' ? 'The battery is on fire. Lithium does not do small fires. GET OUT.' : this.rng.pick(({
+        crash: ['That crash set the car on fire. Physics would like a word.', 'You hit that hard enough to start a fire. Impressive. Leave.'],
+        fall: ['Cars are not built to land like that. This one has caught fire about it.'],
+        tank: ['Somebody shot the fuel tank. It is your fuel tank. Get out.'],
+        overheat: ['The engine has stopped overheating and started burning. Out. Now.'],
+        heat: ['You parked in a fire. The car has caught it. Out you get.', 'Driving through fire: it turns out fire wins.'],
+      } as Record<Why, string[]>)[why]), 4);
+    }
+    return true;
+  }
+
+  /** A hard crash or a big landing (vehicle.ts emits 'impact'): now and then the car goes up, the harder the likelier. */
+  private onImpact(v: Vehicle, speed: number, other: Vehicle | null, x: number, z: number): void {
+    const g = this.game;
+    if (g.state !== 'play') return;
+    // A landing is reported at the car's own middle, at 0.45 of the speed down.
+    if (!other && x === v.x && z === v.z) {
+      const land = speed / 0.45;
+      if (land >= FALL_MIN && this.mine(v) && this.rng.next() < CRASH_P * clamp((land - FALL_MIN + 2) / FALL_SPAN, 0, 1)) this.ignite(v, 'fall');
+      return;
+    }
+    if (speed < CRASH_MIN) return;
+    const p = CRASH_P * clamp((speed - CRASH_MIN + 3) / CRASH_SPAN, 0, 1);
+    for (const c of other ? [v, other] : [v]) {
+      // Head on: the blow landed on the front third.
+      const along = (x - c.x) * Math.sin(c.h) + (z - c.z) * Math.cos(c.h);
+      if (along > c.hl * 0.33 && this.mine(c) && this.rng.next() < p) this.ignite(c, 'crash');
+    }
   }
 
   private guest(): boolean { return this.game.net?.shared?.mode === 'guest'; }
@@ -117,15 +235,86 @@ export class FireDept {
     return n;
   }
 
+  /**
+   * A badly hurt car driven hard overheats: black smoke and a warning first, then flames. Every car this browser counts
+   * that somebody is driving (a guest: its own).
+   */
+  private overheat(dt: number): void {
+    const g = this.game, fx = g.fx.emitters;
+    const puff = (this.smokeT -= dt) <= 0;
+    if (puff) this.smokeT = 0.07;
+    for (const v of g.vehicles.list) {
+      if (!v.driver || v.health >= HOT_AT || v.health < BURN_AT || !this.mine(v) || this.isTruck(v)) { if (this.hot.has(v)) this.hot.delete(v); continue; }
+      const sp = Math.abs(v.speed), hard = (v.ctl.accel > 0.7 && sp > 8) || sp > 24;
+      let h = this.hot.get(v) ?? 0;
+      h = hard ? h + dt * (1 + (HOT_AT - v.health) / 40) : Math.max(0, h - dt * 0.8);
+      if (h >= SMOKE_AFTER) {
+        // Heavier smoke: the engine's own smoke goes black under 25 health (fx/particles.ts), and puffs from under the bonnet.
+        if (v.health > 23) v.health = Math.max(23, v.health - dt * 2);
+        if (puff) fx.oilSmoke(v.x + Math.sin(v.h) * v.hl * 0.75, v.y + v.spec.height * 0.75, v.z + Math.cos(v.h) * v.hl * 0.75, v.vx * 0.5, v.vz * 0.5);
+        if (!this.hot.has(v) || (this.hot.get(v) ?? 0) < SMOKE_AFTER) {
+          this.stats.smoke++;
+          if (v === g.player.vehicle && !this.toldHot) {
+            this.toldHot = true;
+            g.hud.toast('The temperature needle has left the dial. It is now somewhere in the glovebox. Ease off.', 4);
+          }
+        }
+      }
+      if (h >= FLAME_AFTER) {
+        if (this.ignite(v, 'overheat')) { this.hot.delete(v); continue; }
+        h = FLAME_AFTER;
+      }
+      this.hot.set(v, h);
+    }
+  }
+
+  /** Guest: its own car is warmed by the burning cars it is shown (the host's lingering blazes are the host's). */
+  private guestHeat(dt: number): void {
+    const g = this.game, me = g.player.vehicle;
+    if (!me || !this.mine(me) || me.health < BURN_AT) return;
+    let n = 0;
+    for (const o of g.vehicles.list) {
+      if (o === me || o.sunk) continue;
+      let hot = !o.wreck && o.health < BURN_AT;
+      if (o.wreck) {
+        const t0 = this.wreckSeen.get(o) ?? g.time;
+        this.wreckSeen.set(o, t0);
+        hot = g.time - t0 < 30;
+      }
+      if (!hot) continue;
+      if (++n > MAX_BLAZES) return;
+      const bolt = o.spec.kind === 'bolt';
+      this.warm(me, o.x, o.z, 2, bolt ? BOLT_HEAT_R : HEAT_R, HEAT_RATE * (bolt ? BOLT_HEAT_RATE : 1), dt);
+    }
+  }
+
+  /** Warm car o from a fire at (x, z) of radius r: within `reach` of a gap, faster the closer, THROUGH times inside it. */
+  private warm(o: Vehicle, x: number, z: number, r: number, reach: number, rate: number, dt: number): void {
+    const dx = o.x - x, dz = o.z - z;
+    if (Math.abs(dx) > 18 || Math.abs(dz) > 18) return;
+    const gap = Math.hypot(dx, dz) - r - o.hw * 1.4;
+    if (gap >= reach) return;
+    const was = o.health;
+    const k = gap < -0.4 ? THROUGH : 1 - Math.max(0, gap) / reach;
+    o.health = Math.max(0, o.health - rate * k * dt);
+    if (o.health < BURN_AT && was >= BURN_AT) {
+      // Over the line: lit by the same rules as the other ways (and counted), or held at it while the cap is full.
+      o.health = was;
+      if (this.ignite(o, 'heat')) this.stats.spread++;
+      else o.health = BURN_AT;
+    }
+  }
+
   update(dt: number): void {
     const g = this.game;
     if (g.state !== 'play' && g.state !== 'paused') return;
     if (g.state === 'paused') { this.draw(); return; }
     this.hook();
-    if (this.guest()) { this.clearAll(); this.dress(); this.draw(); return; }
+    if (this.guest()) { this.clearAll(); this.dress(); this.guestHeat(dt); this.overheat(dt); this.draw(); return; }
     if (this.dressed.size) this.undress();
     this.scan(dt);
     this.spread(dt);
+    this.overheat(dt);
     this.burn(dt);
     this.dispatch();
     for (let i = this.trucks.length - 1; i >= 0; i--) this.drive(this.trucks[i], dt);
@@ -149,11 +338,14 @@ export class FireDept {
   /** Light a blaze. A test can light one with a car (a wreck) or with null (grass). */
   light(kind: BlazeKind, x: number, z: number, v: Vehicle | null, gen: number): Blaze | null {
     if (this.blazes.length >= MAX_BLAZES) return null;
-    const y = v ? v.y : groundAt(x, z);
+    const y = v ? v.y : groundAt(x, z), bat = !!v && v.spec.kind === 'bolt';
+    const base = kind === 'grass' ? 0.8 : bat ? BOLT_SCALE : 1.15;
     const b: Blaze = {
-      kind, x, y, z, v, fire: this.game.fx.emitters.fire(x, y + (v ? 0.9 : 0.15), z, kind === 'grass' ? 0.8 : 1.15),
-      life: kind === 'grass' ? GRASS_BURN : WRECK_BURN, age: 0, water: 0, gen, sparkT: 3 + this.rng.next() * 3, truck: null,
+      kind, x, y, z, v, fire: this.game.fx.emitters.fire(x, y + (v ? 0.9 : 0.15), z, base),
+      life: kind === 'grass' ? GRASS_BURN : WRECK_BURN * (bat ? BOLT_LIFE : 1), age: 0, water: 0, gen, sparkT: 3 + this.rng.next() * 3, truck: null,
+      battery: bat, need: kind === 'grass' ? DOUSE_GRASS : DOUSE_WRECK * (bat ? BOLT_DOUSE : 1), base, smoulder: 0, relit: 0,
     };
+    b.fire.battery = bat ? 1 : 0;
     this.blazes.push(b);
     if (kind === 'grass') this.stats.grass++; else this.stats.lit++;
     return b;
@@ -163,19 +355,15 @@ export class FireDept {
   private spread(dt: number): void {
     const list = this.game.vehicles.list;
     if (this.burning() >= MAX_BLAZES) return;
-    const heat = (x: number, z: number, r: number, self: Vehicle | null): void => {
+    // Any car, moving or parked, the player's too (not the engines: they came to put it out).
+    const heat = (x: number, z: number, r: number, self: Vehicle | null, bolt: boolean): void => {
       for (const o of list) {
-        if (o === self || o.wreck || o.sunk || o.shared || o.health < BURN_AT || Math.abs(o.speed) > 3 || this.isTruck(o)) continue;
-        const dx = o.x - x, dz = o.z - z;
-        if (Math.abs(dx) > 12 || Math.abs(dz) > 12) continue;
-        const gap = Math.hypot(dx, dz) - r - o.hw * 1.4;
-        if (gap >= HEAT_R) continue;
-        o.health = Math.max(0, o.health - HEAT_RATE * (1 - Math.max(0, gap) / HEAT_R) * dt);
-        if (o.health < BURN_AT) this.stats.spread++;
+        if (o === self || o.wreck || o.sunk || o.shared || o.health < BURN_AT || this.isTruck(o)) continue;
+        this.warm(o, x, z, r, bolt ? BOLT_HEAT_R : HEAT_R, HEAT_RATE * (bolt ? BOLT_HEAT_RATE : 1), dt);
       }
     };
-    for (const b of this.blazes) if (b.water <= 0.01) heat(b.x, b.z, b.kind === 'grass' ? 1.2 : 2.2, b.v);
-    for (const v of list) if (!v.wreck && !v.sunk && v.health < BURN_AT && !v.shared) heat(v.x, v.z, 2, v);
+    for (const b of this.blazes) if (b.water <= 0.01 && b.smoulder <= 0) heat(b.x, b.z, b.kind === 'grass' ? 1.2 : 2.2, b.v, b.battery);
+    for (const v of list) if (!v.wreck && !v.sunk && v.health < BURN_AT && !v.shared) heat(v.x, v.z, 2, v, v.spec.kind === 'bolt');
   }
 
   private burn(dt: number): void {
@@ -188,11 +376,37 @@ export class FireDept {
         b.x = b.v.x; b.z = b.v.z; b.y = b.v.y;
         b.fire.x = b.x; b.fire.y = b.y + 0.9; b.fire.z = b.z;
       }
-      // Rain puts grass out by itself, and wrecks slowly.
-      if (!dry) b.life -= dt * (b.kind === 'grass' ? 6 : 1);
-      const need = b.kind === 'grass' ? DOUSE_GRASS : DOUSE_WRECK;
-      b.fire.scale = (b.kind === 'grass' ? 0.8 : 1.15) * clamp(1 - b.water / need, 0.25, 1);
-      if (b.water >= need) { this.out(i, true); continue; }
+      // A battery that only seems out: it hisses, steams, and goes up again.
+      if (b.smoulder > 0) {
+        b.fire.scale = 0.12; b.fire.battery = 0.35;
+        if (this.rng.next() < dt * 8) g.fx.emitters.tireSmoke(b.x + (this.rng.next() - 0.5) * 1.6, b.y + 0.3, b.z + (this.rng.next() - 0.5) * 1.6, 0, 0, 1);
+        if ((b.smoulder -= dt) <= 0) {
+          b.smoulder = 0; b.relit++; b.water = 0; b.need *= RELIGHT_MORE; b.fire.battery = 1; b.age = CALL_AFTER;
+          this.stats.relit++;
+          if (Math.hypot(g.player.x - b.x, g.player.z - b.z) < 90) g.hud.toast(this.rng.pick([
+            'The Bolt has reconsidered. Battery fires do that.',
+            'It was not out. It was thinking. It is on fire again.',
+          ]), 4);
+        }
+        continue;
+      }
+      // Rain puts grass out by itself, and wrecks slowly (a battery barely notices).
+      if (!dry) b.life -= dt * (b.kind === 'grass' ? 6 : b.battery ? 0.3 : 1);
+      const need = b.need;
+      b.fire.scale = b.base * clamp(1 - b.water / need, 0.25, 1);
+      if (b.water >= need) {
+        if (b.battery && b.relit === 0) {
+          // Looks out. Is not. The crew packs up (no target), and it hisses a few seconds.
+          b.smoulder = RELIGHT_MIN + this.rng.next() * RELIGHT_SPAN;
+          this.stats.seemsOut++;
+          g.fx.emitters.splash(b.x, b.z, true);
+          if (b.truck && b.truck.target === b) b.truck.target = null;
+          b.truck = null;
+          if (Math.hypot(g.player.x - b.x, g.player.z - b.z) < 90) g.hud.toast('The Bolt is out. The Bolt is hissing. Nobody likes the hissing.', 4);
+          continue;
+        }
+        this.out(i, true); continue;
+      }
       if (b.life <= 0) { this.out(i, false); continue; }
       // Dry weather: the grass beside it catches now and then.
       if (dry && b.water <= 0 && (b.sparkT -= dt) <= 0) {
@@ -200,7 +414,6 @@ export class FireDept {
         if (b.gen < 3 && this.rng.next() < 0.45) this.catchGrass(b);
       }
     }
-    void g;
   }
 
   private catchGrass(b: Blaze): void {
@@ -248,7 +461,7 @@ export class FireDept {
     let busy = 0;
     for (const t of this.trucks) if (t.state !== 'leave') busy++;
     for (const b of this.blazes) {
-      if (b.truck || b.age < CALL_AFTER) continue;
+      if (b.truck || b.age < CALL_AFTER || b.smoulder > 0) continue;
       // An engine on its way or at work near this one takes it on when it is free.
       let near: Truck | null = null;
       for (const t of this.trucks) if (t.state !== 'leave' && ((t.target && Math.hypot(t.target.x - b.x, t.target.z - b.z) < 40) || (t.state === 'work' && Math.hypot(t.v.x - b.x, t.v.z - b.z) < 40))) near = t;
@@ -352,7 +565,7 @@ export class FireDept {
     let best: Blaze | null = null, bd = 45;
     for (const b of this.blazes) {
       const d = Math.hypot(b.x - t.v.x, b.z - t.v.z);
-      if (d < bd && (!b.truck || b.truck === t)) { bd = d; best = b; }
+      if (d < bd && b.smoulder <= 0 && (!b.truck || b.truck === t)) { bd = d; best = b; }
     }
     return best;
   }
@@ -420,7 +633,7 @@ export class FireDept {
   /** The crew walk up to the fire and play water on it until nothing near the engine burns. */
   private work(t: Truck, dt: number): void {
     const v = t.v;
-    if (!t.target || !this.blazes.includes(t.target)) { t.target = this.nextTarget(t); if (t.target) t.target.truck = t; }
+    if (!t.target || !this.blazes.includes(t.target) || t.target.smoulder > 0) { t.target = this.nextTarget(t); if (t.target) t.target.truck = t; }
     // Cars alight near the engine are cooled too.
     const cars = this.game.vehicles.list;
     if (!t.target) {
@@ -469,15 +682,16 @@ export class FireDept {
     if (!wet) return;
     if (car) {
       const was = car.health;
-      car.health = Math.min(100, car.health + 14 * wet * dt);
+      car.health = Math.min(100, car.health + 14 * wet * dt / (car.spec.kind === 'bolt' ? BOLT_DOUSE : 1));
       if (was < BURN_AT && car.health >= BURN_AT) this.stats.saved++;
     } else if (t.target) t.target.water += dt * wet * 0.6;
     // Cars alight within reach of the water are cooled with it.
     for (const o of this.game.vehicles.list) {
       if (o === car || o.wreck || o.sunk || o.shared || o.health >= BURN_AT + 8) continue;
       if (Math.hypot(o.x - fx, o.z - fz) < 6) {
-        if (o.health < BURN_AT && o.health + 10 * wet * dt >= BURN_AT) this.stats.saved++;
-        o.health = Math.min(100, o.health + 10 * wet * dt);
+        const w = 10 * wet * dt / (o.spec.kind === 'bolt' ? BOLT_DOUSE : 1);
+        if (o.health < BURN_AT && o.health + w >= BURN_AT) this.stats.saved++;
+        o.health = Math.min(100, o.health + w);
       }
     }
     if (this.rng.next() < dt * 6) this.game.fx.emitters.splash(fx + (this.rng.next() - 0.5) * 2, fz + (this.rng.next() - 0.5) * 2, false);
@@ -714,10 +928,16 @@ export class FireDept {
     if (t.stuck > 1.4) { t.stuck = 0; t.rev = 1.3; }
   }
 
+  /** For the tests: ent/weapons.ts's fuel-tank question. */
+  readonly tankHit = tankHit;
+
   /** For the tests. */
-  info(): { blazes: { kind: string; x: number; z: number; water: number; age: number }[]; trucks: { state: string; x: number; z: number; crew: number; spraying: number; d: number }[]; stats: FireDept['stats'] } {
+  info(): { blazes: { kind: string; x: number; z: number; water: number; age: number; battery: boolean; need: number; smoulder: number; relit: number; scale: number }[]; trucks: { state: string; x: number; z: number; crew: number; spraying: number; d: number }[]; stats: FireDept['stats'] } {
     return {
-      blazes: this.blazes.map((b) => ({ kind: b.kind, x: +b.x.toFixed(1), z: +b.z.toFixed(1), water: +b.water.toFixed(2), age: +b.age.toFixed(1) })),
+      blazes: this.blazes.map((b) => ({
+        kind: b.kind, x: +b.x.toFixed(1), z: +b.z.toFixed(1), water: +b.water.toFixed(2), age: +b.age.toFixed(1),
+        battery: b.battery, need: +b.need.toFixed(1), smoulder: +b.smoulder.toFixed(1), relit: b.relit, scale: +b.fire.scale.toFixed(2),
+      })),
       trucks: this.trucks.map((t) => ({
         state: t.state, x: +t.v.x.toFixed(1), z: +t.v.z.toFixed(1), crew: t.crew.length, spraying: t.crew.filter((c) => c.on).length,
         d: t.target ? +Math.hypot(t.target.x - t.v.x, t.target.z - t.v.z).toFixed(1) : -1,

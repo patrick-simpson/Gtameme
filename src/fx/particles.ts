@@ -334,9 +334,13 @@ class Pool {
 
 interface CarFx { smoke: number; dust: number; eng: number; air: number; accel: number; launch: number }
 interface Geyser { x: number; y: number; z: number; t: number; acc: number }
-/** Returned by fire(): move it by writing x, y, z; call stop() to put it out. */
-export interface FireHandle { x: number; y: number; z: number; scale: number; active: boolean; stop(): void }
-interface FireSlot extends FireHandle { acc: number }
+/**
+ * Returned by fire(): move it by writing x, y, z; call stop() to put it out. battery (0..1, Dec 9, sim/fire.ts): a lithium
+ * battery fire: more and taller flame, white-blue tongues, and now and then a hissing jet of white-blue flame out
+ * sideways from under the floor with a cold flash. fire() resets it to 0.
+ */
+export interface FireHandle { x: number; y: number; z: number; scale: number; active: boolean; battery: number; stop(): void }
+interface FireSlot extends FireHandle { acc: number; jet: number }
 export interface P3 { x: number; y: number; z: number }
 
 const rnd = Math.random;
@@ -379,6 +383,13 @@ export class Fx {
     bulletImpact: (x: number, y: number, z: number, nx: number, ny: number, nz: number): void => this.bulletImpact(x, y, z, nx, ny, nz),
     explosion: (x: number, y: number, z: number, scale = 1): void => this.explosion(x, y, z, scale),
     fire: (x: number, y: number, z: number, scale = 1): FireHandle => this.fire(x, y, z, scale),
+    /** One thick puff of black oil smoke from an engine that is cooking (sim/fire.ts overheating), carried at (vx, vz). */
+    oilSmoke: (x: number, y: number, z: number, vx: number, vz: number): void => {
+      const tone = 0.03 + rnd() * 0.04;
+      const i = this.A.add(x + sym() * 0.3, y, z + sym() * 0.3, vx + sym() * 0.4, 1.4 + rnd() * 1.2, vz + sym() * 0.4,
+        2.4 + rnd() * 1.6, 0.5, 2.6 + rnd() * 1.4, tone, tone, tone * 1.05, 0.7);
+      this.A.drag[i] = 1.1; this.A.grav[i] = -0.6; this.A.wind[i] = 1; this.A.erode[i] = 0.5; this.A.fin[i] = 0.1;
+    },
   };
 
   constructor(private game: Game) {
@@ -434,7 +445,7 @@ export class Fx {
 
     for (let i = 0; i < 6; i++) this.geysers.push({ x: 0, y: 0, z: 0, t: 0, acc: 0 });
     for (let i = 0; i < 16; i++) {
-      const f: FireSlot = { x: 0, y: 0, z: 0, scale: 1, active: false, acc: 0, stop() { this.active = false; } };
+      const f: FireSlot = { x: 0, y: 0, z: 0, scale: 1, active: false, battery: 0, acc: 0, jet: 1, stop() { this.active = false; } };
       this.fires.push(f);
     }
 
@@ -814,18 +825,42 @@ export class Fx {
   private fire(x: number, y: number, z: number, scale = 1): FireHandle {
     let slot = this.fires[0];
     for (const f of this.fires) if (!f.active) { slot = f; break; }
-    slot.x = x; slot.y = y; slot.z = z; slot.scale = scale; slot.active = true; slot.acc = 0;
+    slot.x = x; slot.y = y; slot.z = z; slot.scale = scale; slot.active = true; slot.acc = 0; slot.battery = 0; slot.jet = 1;
     return slot;
+  }
+
+  /** A cell lets go under a burning battery: a jet of white-blue flame out sideways along the ground, sparks and a cold flash. */
+  private batteryJet(f: FireSlot): void {
+    const B = this.B, k = f.scale, a = rnd() * 6.2832, ca = Math.cos(a), sa = Math.sin(a);
+    const y0 = Math.max(groundAt(f.x, f.z), WATER_Y) + 0.25;
+    const n = Math.round(22 * this.rate) + 6;
+    for (let m = 0; m < n; m++) {
+      const s = (6 + rnd() * 8) * k, hot = 0.9 + rnd() * 0.7, wht = rnd() < 0.4;
+      const i = B.add(f.x + ca * 0.8, y0 + rnd() * 0.2, f.z + sa * 0.8, ca * s + sym() * 0.8, 0.6 + rnd() * 1.2, sa * s + sym() * 0.8,
+        0.22 + rnd() * 0.22, (0.18 + rnd() * 0.16) * k, 0.12 * k, (wht ? 2.2 : 0.5) * hot, (wht ? 2.4 : 1.1) * hot, 3 * hot, 0.8);
+      B.grav[i] = -1.5; B.drag[i] = 3.2; B.wind[i] = 0.5; B.fin[i] = 0.05; B.erode[i] = 0.5; B.rotV[i] = 0; B.streak[i] = 0.07;
+    }
+    this.sparks(f.x + ca * 0.8, y0 + 0.2, f.z + sa * 0.8, ca, 0.5, sa, Math.round(10 * this.rate) + 3, 7);
+    const fw = (this.game as unknown as { fireworks?: { addFlash(x: number, y: number, z: number, c: [number, number, number], i: number): void } }).fireworks;
+    const cf = this.game.camera.position, dist = Math.hypot(f.x - cf.x, f.z - cf.z);
+    if (fw && dist < 120) fw.addFlash(f.x, y0 + 0.6, f.z, [0.55, 0.75, 1], 0.6 * (1 - dist / 120));
   }
 
   private runFire(f: FireSlot, dt: number): void {
     if (!this.near(f.x, f.z, 200)) return;
-    const A = this.A, B = this.B, k = f.scale;
-    f.acc += dt * 70 * this.rate;
+    const A = this.A, B = this.B, k = f.scale, bat = f.battery;
+    f.acc += dt * 70 * this.rate * (1 + 0.7 * bat);
+    if (bat > 0 && (f.jet -= dt) <= 0) { f.jet = 0.6 + rnd() * 1.6 / bat; this.batteryJet(f); }
     while (f.acc >= 1) {
       f.acc -= 1;
       const pick = rnd();
-      if (pick < 0.7) {
+      if (bat > 0 && pick < 0.22 * bat) {
+        // Battery: a white-blue tongue, hotter and faster than the petrol's orange.
+        const hot = 0.8 + rnd() * 0.6;
+        const i = B.add(f.x + sym() * 0.6 * k, f.y - 0.2 * k + rnd() * 0.3 * k, f.z + sym() * 0.6 * k, sym() * 0.5, (2.6 + rnd() * 2.4) * k, sym() * 0.5,
+          0.35 + rnd() * 0.3, (0.7 + rnd() * 0.4) * k, 0.2 * k, 0.55 * hot, 1.05 * hot, 2.7 * hot, 0.7);
+        B.grav[i] = -3; B.drag[i] = 0.8; B.wind[i] = 1; B.fin[i] = 0.05; B.erode[i] = 0.5; B.rotV[i] = 0; B.streak[i] = 0.06;
+      } else if (pick < 0.7) {
         // Flame: tongues that rise fast, narrow and go out.
         const hot = 0.7 + rnd() * 0.6;
         const i = B.add(f.x + sym() * 0.45 * k, f.y + rnd() * 0.25 * k, f.z + sym() * 0.45 * k, sym() * 0.4, (1.8 + rnd() * 1.8) * k, sym() * 0.4,
