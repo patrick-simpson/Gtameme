@@ -195,6 +195,8 @@ class Body implements Person {
   emoteW = 0;
   emoteSwap = 1;
   readonly emoteFrom = new Float32Array(NCH);
+  /** On fire (ent/molotov.ts): 0..1, both arms beating at the flames over whatever the legs are doing. */
+  flail = 0;
 
   constructor(readonly id: number, public look: Look) {
     this.seed = (Math.imul(id, 2654435761) >>> 0) % 9973;
@@ -737,6 +739,16 @@ function aimOver(b: Body, c: Float32Array): void {
   c[SROLL] = lerp(c[SROLL], 0, k);
 }
 
+/** On fire: both arms thrashing overhead and at the chest, out of step with each other, the head thrown about. */
+function flailOver(b: Body, c: Float32Array): void {
+  const k = smooth(Math.min(1, b.flail)), t = b.t * 11 + b.seed;
+  const l = Math.sin(t), r = Math.sin(t * 1.27 + 2.1);
+  c[ASW] = lerp(c[ASW], 2.1 + 0.9 * l, k); c[AAB] = lerp(c[AAB], 0.5 + 0.35 * r, k); c[AEL] = lerp(c[AEL], 0.9 + 0.6 * Math.sin(t * 1.9), k);
+  c[ASW + 3] = lerp(c[ASW + 3], 2.1 + 0.9 * r, k); c[AAB + 3] = lerp(c[AAB + 3], 0.5 + 0.35 * l, k); c[AEL + 3] = lerp(c[AEL + 3], 0.9 + 0.6 * Math.sin(t * 1.6 + 1), k);
+  c[HYAW] = lerp(c[HYAW], 0.45 * Math.sin(t * 0.7), k); c[HPITCH] = lerp(c[HPITCH], -0.25 + 0.2 * l, k);
+  c[TWIST] = lerp(c[TWIST], 0.2 * r, k);
+}
+
 /** After a ragdoll: wobble, pat the dust off the front, a shake of the head. Laid over standing or walking. */
 function dustOff(b: Body, c: Float32Array, dt: number): void {
   b.dustT = Math.max(0, b.dustT - dt);
@@ -1006,6 +1018,8 @@ export function setEmote(p: Person, id: number): void {
   b.emote = EMOTE_LEN[id] !== undefined ? id : 0;
   if (b.emote) b.emoteGen++;
 }
+/** On fire (ent/molotov.ts): how hard the arms beat at it, 0 = not at all. */
+export function setFlail(p: Person, k: number): void { (p as Body).flail = k; }
 /** The emote this person is doing now (0 none; a one-shot reads 0 once it has finished). */
 export function emoteOf(p: Person): number { return (p as Body).emote; }
 /** How far the emote is blended in, 0..1 (tools and tests). */
@@ -1464,6 +1478,7 @@ export class People implements PeopleApi {
     }
     if (b.aim > 0.004 && b.shown !== 'down' && b.shown !== 'swim') aimOver(b, cur);
     if (b.emote || b.emoteShown) emoteLayer(b, cur, dt);
+    if (b.flail > 0.004 && b.shown !== 'down' && b.shown !== 'swim' && b.shown !== 'sit') flailOver(b, cur);
     if (b.ragCh) cur.set(b.ragCh);
     else if (b.dustT > 0) dustOff(b, cur, dt);
 

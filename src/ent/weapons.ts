@@ -29,8 +29,9 @@ import { groundAt } from '../world/plan';
 import { waterLevelAt } from '../world/mainland';
 import type { Aimable } from './character';
 import { kid } from '../core/kid';
+import { Molotovs, makeBottleGun } from './molotov';
 
-export type WeaponId = 'fists' | 'pistol' | 'smg' | 'shotgun' | 'launcher';
+export type WeaponId = 'fists' | 'pistol' | 'smg' | 'shotgun' | 'launcher' | 'molotov';
 
 export interface WeaponSpec {
   id: WeaponId;
@@ -69,6 +70,9 @@ export const WEAPONS: readonly WeaponSpec[] = [
   { id: 'smg', name: 'Stapler', note: 'Fastener, rapid', oneHand: true, auto: true, mag: 30, reserve: 240, reload: 1.9, rpm: 720, spread: 0.016, hip: 0.06, pellets: 1, damage: 13, near: 15, far: 70, floor: 0.35, range: 110, kick: 0.006, len: 0.4 },
   { id: 'shotgun', name: 'Gull Duster', note: 'Pest control, loud', oneHand: false, auto: false, mag: 6, reserve: 48, reload: 2.6, rpm: 70, spread: 0.055, hip: 0.09, pellets: 8, damage: 11, near: 8, far: 45, floor: 0.1, range: 60, kick: 0.04, len: 0.62 },
   { id: 'launcher', name: 'Strongly Worded Letter', note: 'Correspondence, final', oneHand: false, auto: false, mag: 1, reserve: 8, reload: 3, rpm: 30, spread: 0.004, hip: 0.03, pellets: 1, damage: 150, near: 0, far: 0, floor: 1, range: 0, kick: 0.05, len: 0.55 },
+  // Dec 9 (fire part two, unit 3): the Molotov, ent/molotov.ts. APPENDED: slots go on the wire by number. One in the hand,
+  // nine more in the bag; "reloading" is lighting the next one.
+  { id: 'molotov', name: 'Housewarming Gift', note: 'Bottle, lit, regrettable', oneHand: false, auto: false, mag: 1, reserve: 9, reload: 0.6, rpm: 75, spread: 0, hip: 0, pellets: 1, damage: 0, near: 0, far: 0, floor: 1, range: 0, kick: 0.015, len: 0.1 },
 ];
 
 /** Vehicles take this share of a bullet's damage: a sedan is nine pistol rounds from catching fire. */
@@ -138,6 +142,9 @@ export interface WeaponsNet {
   hitPlayer(p: Person, dmg: number, dx: number, dz: number, fist: boolean): boolean;
   /** A round has struck a car. False when the car is this browser's own to dent; true when its owner has been told instead. */
   hitCar(v: Vehicle, dmg: number): boolean;
+  /** Dec 9: a Molotov thrown (it travels as a Rocket marked as a bottle) and where it broke (a Splash; net/fight.ts). */
+  bottle?(x: number, y: number, z: number, vx: number, vy: number, vz: number): void;
+  splash?(x: number, y: number, z: number, flags: number): void;
   /** One of the rounds the others are shown: the weapon, what it met (the numbers of ShotEnd in net/protocol.ts) and where. */
   shot(slot: number, end: number, x: number, y: number, z: number): void;
   /** A punch thrown. */
@@ -168,6 +175,7 @@ function mats(): { dark: THREE.Material; grip: THREE.Material; band: THREE.Mater
 /** The model of a weapon, built along +Z from the hand like every model in the game. Null for bare hands. The other players' are made here too. */
 export function makeGun(id: WeaponId): THREE.Group | null {
   if (id === 'fists') return null;
+  if (id === 'molotov') { const b = makeBottleGun(); b.visible = false; return b; }
   const { dark, grip, band } = mats();
   const g = new THREE.Group();
   if (id === 'pistol') {
@@ -210,9 +218,11 @@ export function makeRocket(): THREE.Mesh {
 
 export class Weapons {
   /** Which weapons she has, the rounds in each magazine and the spares, by slot (index into WEAPONS). */
-  readonly owned = [true, false, false, false, false];
-  readonly mags = [0, 0, 0, 0, 0];
-  readonly spare = [0, 0, 0, 0, 0];
+  readonly owned = [true, false, false, false, false, false];
+  readonly mags = [0, 0, 0, 0, 0, 0];
+  readonly spare = [0, 0, 0, 0, 0, 0];
+  /** The Molotov's bottles in flight, the pools of fire and the people alight (ent/molotov.ts). */
+  readonly molotov: Molotovs;
   slot = 0;
   /** Kid-friendly mode (core/kid.ts) put away what was in her hand: given back when it ends. */
   private kidSlot = 0;
@@ -250,7 +260,8 @@ export class Weapons {
   /** Multiplayer: the cars another player's rounds or blast last hurt, and whose (their number in town). */
   private readonly theirs = new WeakMap<Vehicle, number>();
   private walkerOf: Map<Person, Walker> | null = null;
-  private peds: Peds | null = null;
+  /** The town's walkers (sim/peds.ts), once found. */
+  peds: Peds | null = null;
   /** Multiplayer: the town (net/fight.ts sets it while there is anybody else in it). */
   net: WeaponsNet | null = null;
   /** Multiplayer host: the player whose blast is being counted here right now (their number in town; 0 = this browser's own doing). */
@@ -258,6 +269,8 @@ export class Weapons {
 
   // Scratch: muzzle, direction, the last trace, and the reusable events.
   private mx = 0; private my = 0; private mz = 0;
+  /** Where the reticle is on, when it is on something (aimRay with exact). */
+  private aimOk = false; private ax = 0; private ay = 0; private az = 0;
   private dx = 0; private dy = 0; private dz = 1;
   private readonly rh: RayHit = { t: 0, nx: 0, ny: 0, nz: 0 };
   private hKind = NONE; private hnx = 0; private hny = 1; private hnz = 0;
@@ -285,6 +298,7 @@ export class Weapons {
       this.rockets.push({ mesh, live: false, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, t: 0 });
     }
     this.placePickups(band, dark);
+    this.molotov = new Molotovs(game, this);
     // Arrested with the lot on her: the Harbor Patrol keeps it.
     game.on('booked', (e) => { if (e.confiscate) this.clear(); });
   }
@@ -350,6 +364,7 @@ export class Weapons {
     else { this.aiming = false; this.reticle = 0; }
     this.pose(dt);
     this.flyRockets(dt);
+    this.molotov.update(dt);
     this.burnCars(dt);
     this.spinPickups(dt);
   }
@@ -408,6 +423,17 @@ export class Weapons {
     this.mags[this.slot]--;
     this.raiseT = 0.8;
     this.aimRay(true);
+    if (w.id === 'molotov') {
+      // Thrown, not fired: the arc lands it on the reticle's mark. The crime is where it breaks (arson), not here.
+      this.stats.shots++;
+      this.molotov.throw(this.mx, this.my + 0.15, this.mz, this.dx, this.dy, this.dz, this.aimOk, this.ax, this.ay, this.az);
+      this.evShot.x = this.mx; this.evShot.z = this.mz; this.evShot.loud = true;
+      this.stats.shotEvents++;
+      g.emit('shot', this.evShot);
+      // The next bottle, lit, if there is one.
+      if (this.spare[this.slot] > 0) { this.reloadT = w.reload; this.reloading = 0.001; }
+      return;
+    }
     if (w.id === 'launcher') this.launch(); else this.shoot(w);
     g.cam.kick(w.kick * (this.aiming ? 1 : 0.6), (this.rng.next() - 0.5) * w.kick * 0.8);
     this.bloom = Math.min(0.03, this.bloom + (w.auto ? 0.0035 : 0.008));
@@ -455,6 +481,7 @@ export class Weapons {
       cx = NaN; cy = 0; cz = 0;
     }
     this.dx = d.x; this.dy = d.y; this.dz = d.z;
+    this.aimOk = false;
 
     if (v) {
       // Out of the window on the side the camera is looking.
@@ -476,6 +503,7 @@ export class Weapons {
     const sx = cx + this.dx * t0, sy = cy + this.dy * t0, sz = cz + this.dz * t0;
     const far = Math.max(w.range, 120);
     const t = this.trace(sx, sy, sz, this.dx, this.dy, this.dz, far, v);
+    if (t < far) { this.aimOk = true; this.ax = sx + this.dx * t; this.ay = sy + this.dy * t; this.az = sz + this.dz * t; }
     if (t < 1.2) return;
     const ax = sx + this.dx * t - this.mx, ay = sy + this.dy * t - this.my, az = sz + this.dz * t - this.mz;
     const l = Math.hypot(ax, ay, az);
@@ -499,6 +527,20 @@ export class Weapons {
       k = t < 0.3 ? t / 0.3 : 1 - (t - 0.3) / 0.7;
       two = false; pitch = 0.05;
     }
+    if (this.spec.id === 'molotov') {
+      // The bottle in her right hand, wick lit: at her side, or out along the aim ready to throw. Not while lighting the next.
+      per.aim = foot ? k : 0; per.aimPitch = pitch; per.aimTwo = false;
+      if (gun) gun.visible = false;
+      const show = foot && per.visible && this.reloadT <= 0 && this.mags[this.slot] > 0 && !kid.on;
+      if (!show) { this.molotov.hold(false, 0, 0, 0, 0, 0); return; }
+      const H = per.look.height, s = Math.sin(per.h), c = Math.cos(per.h), a = clamp01(this.aimK);
+      if (a > 0.02 && !(foot && k > 0.02)) this.aimRay(false);
+      const rx = per.x - c * 0.3 + s * 0.05, ry = per.y + 0.68 * H, rz = per.z + s * 0.3 + c * 0.05;
+      const ux = this.mx - this.dx * 0.12, uy = this.my - 0.06, uz = this.mz - this.dz * 0.12;
+      this.molotov.hold(true, lerp(rx, ux, a), lerp(ry, uy, a), lerp(rz, uz, a), per.h, 0.12 + 0.35 * a);
+      return;
+    }
+    this.molotov.hold(false, 0, 0, 0, 0, 0);
     per.aim = foot ? k : 0; per.aimPitch = pitch; per.aimTwo = two;
     if (!gun) return;
     gun.visible = foot && per.visible && this.aimK > 0.35;
@@ -740,6 +782,22 @@ export class Weapons {
     return out;
   }
 
+  // ── For the Molotov (ent/molotov.ts) ───────────────────────────────────────
+
+  /** What the last traceFrom met: its kind (NONE 0, WALL 1, GROUND 2, WATER 3, CAR 4, BODY 5) and the car or body. */
+  readonly lastHit = { kind: 0, car: null as Vehicle | null, body: null as Person | null };
+  /** The rounds' own trace along a segment; the result is in lastHit. Returns the distance (max if nothing). */
+  traceFrom(ox: number, oy: number, oz: number, dx: number, dy: number, dz: number, max: number, skip: Vehicle | null): number {
+    const t = this.trace(ox, oy, oz, dx, dy, dz, max, skip), h = this.lastHit;
+    h.kind = this.hKind; h.car = this.hCar; h.body = this.hBody;
+    return t;
+  }
+  crimeAt(kind: string, x: number, z: number, weight: number): void { this.crime(kind, x, z, weight); }
+  /** This player set the car alight: its going up is her crime. */
+  blameMine(v: Vehicle): void { this.hurtBy(v, 0, true); }
+  /** Is this one of the town's walkers (sim/peds.ts), whose hurt this code decides? */
+  isWalker(p: Person): boolean { if (!this.peds) this.findPeds(); return !!this.walkerOf?.has(p); }
+
   // ── Launcher ───────────────────────────────────────────────────────────────
 
   private launch(): void {
@@ -969,6 +1027,8 @@ export class Weapons {
       ['the industrial yards', 3, 24, first('industrial', 0, 0.4)],
       ['the port', 4, 4, first('port', 0, 0.5)],
       ['the arena', 2, 90, first('arena', 2, 0.35)],
+      // Dec 9: a crate of Housewarming Gifts behind the cannery sheds.
+      ['the industrial yards, by the sheds', 5, 2, first('industrial', 2, 0.6)],
     ];
     for (const [where, slot, ammo, at] of spots) {
       if (!at) continue;

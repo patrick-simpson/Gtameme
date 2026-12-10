@@ -41,7 +41,7 @@ import { isBoatKind } from '../ent/vehicleSpecs';
 import { drawOnce } from '../core/warmup';
 import {
   CarClass, FIRE_HZ, FIRE_MAX_HITS, FIRE_MAX_SHOTS, HELD_MASK, HELD_SHIFT, HitFlag, PlayerEvent, ShotEnd, ToHostKind, VITAL_HZ,
-  decodeBlast, decodeCarShot, decodeFire, decodeRocket, decodeVital, encodeBlast, encodeCarShot, encodeFire, encodeRocket, encodeVital,
+  decodeBlast, decodeCarShot, decodeFire, decodeRocket, decodeSplash, decodeVital, encodeBlast, encodeCarShot, encodeFire, encodeRocket, encodeSplash, encodeVital, ROCKET_BOTTLE,
   type FireHit, type FireShot,
 } from './protocol';
 import type { Connection } from './conn';
@@ -85,6 +85,8 @@ export class TownFight implements WeaponsNet {
     /** Claims on this player: heard, applied, refused (and why the last one was), and the health they took. */
     claimsGot: 0, claimsDone: 0, claimsRefused: 0, damageTaken: 0, carDamageTaken: 0,
     rocketsSent: 0, rocketsGot: 0, blastsSent: 0, blastsGot: 0, blastsDone: 0,
+    /** Dec 9: Molotovs thrown and broken, sent and heard (and drawn: a splash from out of reach is not). */
+    bottlesSent: 0, bottlesGot: 0, splashesSent: 0, splashesGot: 0, splashesDone: 0,
     vitalsSent: 0, vitalsGot: 0, deaths: 0, kills: 0,
     /** Stage 3, step 4. Blasts sent that named another player as the cause, and blasts heard that named this one. */
     blamesSent: 0, blamesGot: 0,
@@ -219,6 +221,14 @@ export class TownFight implements WeaponsNet {
     if (this.send(encodeRocket(x, y, z, vx, vy, vz))) this.stats.rocketsSent++;
   }
 
+  /** Dec 9: a Molotov thrown (a Rocket event marked as a bottle) and where it broke (ent/molotov.ts). */
+  bottle(x: number, y: number, z: number, vx: number, vy: number, vz: number): void {
+    if (this.send(encodeRocket(x, y, z, vx, vy, vz, ROCKET_BOTTLE))) this.stats.bottlesSent++;
+  }
+  splash(x: number, y: number, z: number, flags: number): void {
+    if (this.send(encodeSplash(x, y, z, flags))) this.stats.splashesSent++;
+  }
+
   blast(x: number, y: number, z: number, radius: number, damage: number, by: number): void {
     if (this.send(encodeBlast(x, y, z, radius, damage, by))) this.stats.blastsSent++;
     if (by) this.stats.blamesSent++;
@@ -262,6 +272,7 @@ export class TownFight implements WeaponsNet {
     else if (code === PlayerEvent.Rocket) this.launched(buf);
     else if (code === PlayerEvent.Blast) this.blasted(buf, now);
     else if (code === PlayerEvent.Vital) this.vital(buf);
+    else if (code === PlayerEvent.Splash) this.splashed(buf, now);
   }
 
   private arm(id: number): Arm {
@@ -331,7 +342,8 @@ export class TownFight implements WeaponsNet {
     st.claimsGot++;
     const fist = (h.flags & HitFlag.Fist) !== 0, car = (h.flags & HitFlag.Car) !== 0;
     // (A rocket has no rounds that find people: it goes off, and that is a Blast.)
-    if (w.id === 'launcher' || fist !== (slot === 0) || (fist && car)) return this.refuse('no such blow');
+    // (Nor has a bottle: it breaks, and that is a Splash. Slots past the table are nobody's weapon.)
+    if (!w || w.id === 'launcher' || w.id === 'molotov' || fist !== (slot === 0) || (fist && car)) return this.refuse('no such blow');
     if (p.health <= 0) return this.refuse('already down');
     // In the pause menu nobody can touch her (stage 4, step 5); the moment she is back, they can.
     if (this.game.state === 'paused') return this.refuse('paused');
@@ -375,6 +387,14 @@ export class TownFight implements WeaponsNet {
     const r = this.remotes.get(m.id);
     // Somebody seen, from near where they are shown, at a speed a rocket has.
     if (!r || !r.seen || Math.hypot(m.x - r.x, m.z - r.z) > 30 || Math.hypot(m.vx, m.vy, m.vz) > 70) return;
+    if (m.what === ROCKET_BOTTLE) {
+      // A Molotov: flown by its own sums (ent/molotov.ts) until its Splash arrives. Still a lit bottle in their hand.
+      this.stats.bottlesGot++;
+      this.game.player.weapons.molotov.remoteThrow(m.id, m.x, m.y, m.z, m.vx, m.vy, m.vz);
+      const a = this.arm(r.id);
+      a.slot = 5; a.until = performance.now() + RAISE_MS;
+      return;
+    }
     this.stats.rocketsGot++;
     let f = this.flights.find((o) => !o.live);
     if (!f) {
@@ -425,6 +445,27 @@ export class TownFight implements WeaponsNet {
     if (this.game.player.health < hp) { this.hurtBy = m.id; this.hurtAt = now; this.vitalDue = true; }
     // The car that went up there was set alight by this player's rounds: their crime, as alone, if anybody saw.
     if (m.by === this.conn.id) { st.blamesGot++; this.game.player.weapons.blamed(m.x, m.z); }
+  }
+
+  /** Another player's Molotov broke: the glass and its pool of fire are drawn here; what it does here is this browser's. */
+  private splashed(buf: ArrayBuffer, now: number): void {
+    const m = decodeSplash(buf);
+    if (!m) return;
+    const r = this.remotes.get(m.id), st = this.stats;
+    if (!r) return;
+    st.splashesGot++;
+    // Their own bottle, so near where they are (it flies six seconds at most), and no more of them than one player can throw.
+    if (!r.seen || Math.hypot(m.x - r.x, m.z - r.z) > BLAST_REACH) return;
+    let b = this.blastBudgets.get(m.id);
+    if (!b) this.blastBudgets.set(m.id, b = { left: 4, at: now });
+    b.left = Math.min(4, b.left + Math.max(0, now - b.at) / 500);
+    b.at = now;
+    if (b.left < 1) return;
+    b.left -= 1;
+    st.splashesDone++;
+    const hp = this.game.player.health;
+    this.game.player.weapons.molotov.remoteSplash(m.id, m.x, m.y, m.z, m.flags);
+    if (this.game.player.health < hp) { this.hurtBy = m.id; this.hurtAt = now; this.vitalDue = true; }
   }
 
   private vital(buf: ArrayBuffer): void {

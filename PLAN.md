@@ -88,6 +88,20 @@ pause card shows it already).
    out of the sight line (in progress with M3).
 5. **A reset button** ("Start over" on the pause card, and hold Backspace) (in
    progress with M3).
+### Fire part two, unit 3: the Molotov ("Housewarming Gift"): pushed Dec 10, early ET
+
+Builder Opus. New `src/ent/molotov.ts` (bottle built in code: lathe glass, fuel, label, rag; ~970 tris, 7 draws
+while visible), weapon slot 5 appended (slots 0-4 unchanged). Shop Forms & Rounds 3 for $180 (refill 3/$150), yard
+crate pickup, cheat BADIDEAS. 19 m/s throw, breaks on first contact, 3.5 m pool ~10 s (counts as a blaze;
+`setExtraFires`/`fireCapFull` in sim/fire.ts; dud when capped; max 3 pools); cars over it -30 health/s, direct hit
+lights at once; props/grass via igniteAt; people catch fire (run, flail, 11 hp/s, out by rolling/water/rain/~8 s);
+player: orange edge, jump to roll out. Crime "arson". Net: Rocket event byte 3 = bottle, new Splash event 28;
+PROTOCOL_VERSION unchanged; host lights town things. Tests: tools/fire/molotov.mjs (17, high + low),
+molotov-net.mjs, tools/net/weapons.mjs 38 PASS, props/ignite/spread ALL PASS.
+Owed: no grenade exists (copied the launcher path); phone chat key overlaps FIRE at 844x390 (pre-existing); guests
+do not see flames on host's burning walkers; no one sees another player burning; pool kills not credited; older
+pages see a rocket; wick/body flames are drawn sprites (blobby close up); bottle made in code, not Blender.
+
 ### Fire part two, unit 2b: photographic fire (sim flames, sim smoke, firelight, scorch): pushed Dec 9, night ET
 
 Builder Opus. `tools/blender/flames.py` rewritten (GPU OptiX, window visible; `-- --only flame|smoke|jet`, `--pack-only`):

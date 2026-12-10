@@ -124,6 +124,12 @@ let capFull = (): boolean => false;
 /** Set by the FireDept: igniteAt's worker. */
 let igniteHook: ((x: number, z: number, radius: number, o: IgniteOpts) => number) | null = null;
 
+/** Fires that live elsewhere but count toward MAX_BLAZES: the Molotov's burning pools (ent/molotov.ts). */
+let extraFires = (): number => 0;
+export function setExtraFires(fn: () => number): void { extraFires = fn; }
+/** Is the fire cap reached? (ent/molotov.ts asks before a pool is lit.) */
+export function fireCapFull(): boolean { return capFull(); }
+
 /** What igniteAt also does besides lighting the props: heat the cars (health taken off, at no gap), light the grass. */
 export interface IgniteOpts { cars?: number; grass?: boolean }
 
@@ -282,7 +288,7 @@ export class FireDept {
 
   /** Fires alight right now: the blazes and the cars burning that are not wrecks yet. */
   private burning(): number {
-    let n = this.blazes.length;
+    let n = this.blazes.length + extraFires();
     for (const v of this.game.vehicles.list) if (!v.wreck && !v.sunk && v.health < BURN_AT) n++;
     return n;
   }
@@ -384,14 +390,14 @@ export class FireDept {
     for (const v of this.game.vehicles.list) {
       if (!v.wreck || v.shared || v.sunk || this.seen.has(v)) continue;
       this.seen.add(v);
-      if (this.blazes.length >= MAX_BLAZES) continue;
+      if (this.blazes.length + extraFires() >= MAX_BLAZES) continue;
       this.light('wreck', v.x, v.z, v, 0);
     }
   }
 
   /** Light a blaze. A test can light one with a car (a wreck) or with null (grass). */
   light(kind: BlazeKind, x: number, z: number, v: Vehicle | null, gen: number): Blaze | null {
-    if (this.blazes.length >= MAX_BLAZES) return null;
+    if (this.blazes.length + extraFires() >= MAX_BLAZES) return null;
     const y = v ? v.y : groundAt(x, z), bat = !!v && v.spec.kind === 'bolt';
     const base = kind === 'grass' ? 0.8 : bat ? BOLT_SCALE : 1.15;
     const b: Blaze = {

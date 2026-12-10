@@ -672,7 +672,7 @@ export class TouchUI {
     // The weapon keys are on the glass once she owns anything beyond her hands.
     const own = player.weapons.owned;
     // (Kid-friendly mode, core/kid.ts: nothing to fire, so no FIRE, AIM or SWAP.)
-    const armed = !kid.on && (own[1] || own[2] || own[3] || own[4]);
+    const armed = !kid.on && own.some((o, i) => i > 0 && o);
     if (armed !== this.armed) {
       this.armed = armed;
       this.root.classList.toggle('armed', armed);

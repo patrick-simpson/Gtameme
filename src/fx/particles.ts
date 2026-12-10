@@ -482,6 +482,12 @@ export class Fx {
     bulletImpact: (x: number, y: number, z: number, nx: number, ny: number, nz: number): void => this.bulletImpact(x, y, z, nx, ny, nz),
     explosion: (x: number, y: number, z: number, scale = 1): void => this.explosion(x, y, z, scale),
     fire: (x: number, y: number, z: number, scale = 1): FireHandle => this.fire(x, y, z, scale),
+    /** A bottle breaking (ent/molotov.ts): glinting shards of glass thrown out and down, n of them. */
+    glass: (x: number, y: number, z: number, vx: number, vz: number, n: number): void => this.glass(x, y, z, vx, vz, n),
+    /** Burning fuel thrown out of a broken bottle: a low ring of flame rolling out to r metres, and the first lick of it up. */
+    splashFire: (x: number, y: number, z: number, r: number): void => this.splashFire(x, y, z, r),
+    /** Fire emitters not in use (there are 16; fire() takes over the first when none is free, so ask before a small one). */
+    fireFree: (): number => { let n = 0; for (const f of this.fires) if (!f.active) n++; return n; },
     /** A scorch mark r meters across on the ground at (x, z): soot where something burnt (sim/fire.ts) or blew up. */
     scorch: (x: number, z: number, r: number): void => this.scorch(x, z, r),
     /** One thick puff of black oil smoke from an engine that is cooking (sim/fire.ts overheating), carried at (vx, vz). */
@@ -804,6 +810,43 @@ export class Fx {
       A.s1[i] = A.s0[i];
       A.grav[i] = 9.8; A.drag[i] = 0.25; A.bounce[i] = 1; A.floor[i] = floor; A.cell[i] = C_CHIP; A.fadeK[i] = 5; A.rotV[i] = sym() * 14;
     }
+  }
+
+  private glass(x: number, y: number, z: number, vx: number, vz: number, n: number): void {
+    if (!this.near(x, z, 160)) return;
+    const A = this.A, B = this.B, floor = Math.max(groundAt(x, z), WATER_Y) + 0.02;
+    for (let k = 0; k < n; k++) {
+      const a = rnd() * 6.2832, s = 1.5 + rnd() * 3.5, sh = 0.75 + rnd() * 0.5;
+      const i = A.add(x + sym() * 0.08, y + rnd() * 0.1, z + sym() * 0.08, vx * 0.3 + Math.cos(a) * s, 0.8 + rnd() * 2.2, vz * 0.3 + Math.sin(a) * s,
+        1.6 + rnd() * 1.4, 0.018 + rnd() * 0.03, 0.018 + rnd() * 0.03, 0.62 * sh, 0.74 * sh, 0.6 * sh, 0.9);
+      A.s1[i] = A.s0[i];
+      A.grav[i] = 9.8; A.drag[i] = 0.2; A.bounce[i] = 1; A.floor[i] = floor; A.cell[i] = C_CHIP; A.fadeK[i] = 6; A.rotV[i] = sym() * 20;
+      if (k % 3 === 0) {
+        // A glint off the odd shard as it turns.
+        const j = B.add(x, y + 0.05, z, Math.cos(a) * s, 1 + rnd() * 2, Math.sin(a) * s, 0.15 + rnd() * 0.3, 0.03, 0.015, 3, 3.2, 3.4, 1);
+        B.grav[j] = 9.8; B.drag[j] = 0.3; B.bounce[j] = 1; B.floor[j] = floor; B.cell[j] = C_SPARK; B.streak[j] = 0.02; B.fadeK[j] = 2; B.rotV[j] = 0;
+      }
+    }
+  }
+
+  private splashFire(x: number, y: number, z: number, r: number): void {
+    if (!this.near(x, z, 200)) return;
+    const B = this.B, n = Math.round(22 * Math.max(this.rate, 0.6));
+    for (let k = 0; k < n; k++) {
+      const a = (k / n) * 6.2832 + sym() * 0.2, s = r * (1.2 + rnd() * 1.4), hot = 0.8 + rnd() * 0.6, sz = 0.5 + rnd() * 0.5;
+      const i = B.add(x + Math.cos(a) * 0.2, y + 0.1, z + Math.sin(a) * 0.2, Math.cos(a) * s, 0.6 + rnd() * 1.6, Math.sin(a) * s,
+        0.45 + rnd() * 0.35, sz, sz * 1.6, 2.4 * hot, 0.8 * hot, 0.08 * hot, 0.75);
+      B.grav[i] = -1.2; B.drag[i] = 2.6; B.wind[i] = 0.6; B.fin[i] = 0.04; B.erode[i] = 0.5; B.rotV[i] = sym() * 2;
+      this.flame(B, i);
+    }
+    // The fuel lighting all at once: one tall lick up the middle.
+    for (let k = 0; k < 5; k++) {
+      const hot = 1 + rnd() * 0.5;
+      const i = B.add(x + sym() * 0.4, y + 0.2, z + sym() * 0.4, sym() * 0.4, 3 + rnd() * 2.5, sym() * 0.4, 0.5 + rnd() * 0.3, 1.1, 1.7, 2.6 * hot, 0.9 * hot, 0.1 * hot, 0.7);
+      B.grav[i] = -2; B.drag[i] = 1; B.wind[i] = 1; B.fin[i] = 0.05; B.erode[i] = 0.5; B.rotV[i] = sym();
+      this.flame(B, i);
+    }
+    this.sparks(x, y + 0.2, z, 0, 0.8, 0, Math.round(10 * this.rate) + 4, 5);
   }
 
   private onPropBreak(p: Prop, vx: number, vz: number): void {

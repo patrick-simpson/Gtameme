@@ -138,6 +138,16 @@ export function explosion(core: AudioCore, t: number, out: AudioNode, r: Rand): 
   for (let i = 0; i < 5; i++) ping(core, t + 0.3 + r() * 1.1, out, 1800 + r() * 5000, 0.02 + r() * 0.03, 0.05 + r() * 0.12);
 }
 
+/** A bottle breaking on the road and the fuel in it catching: bright glass falling over itself, then a soft whump and a roar. */
+export function shatter(core: AudioCore, t: number, out: AudioNode, r: Rand): void {
+  thud(core, t, out, 220, 120, 0.35, 0.05);
+  hiss(core, t, out, 'white', 'highpass', 4500, 0.5, 0.5, 0.001, 0.09);
+  for (let i = 0; i < 12; i++) ping(core, t + r() * r() * 0.35, out, 2400 + r() * 7500, 0.04 + r() * 0.07, 0.03 + r() * 0.16);
+  thud(core, t + 0.05, out, 70, 30, 0.6, 0.5);
+  const b = hiss(core, t + 0.04, out, 'brown', 'lowpass', 500, 0.5, 0.9, 0.06, 1.1);
+  b.frequency.setValueAtTime(380, t + 0.04); b.frequency.exponentialRampToValueAtTime(1400, t + 0.3); b.frequency.exponentialRampToValueAtTime(300, t + 1.1);
+}
+
 // ── People ───────────────────────────────────────────────────────────────────
 
 /** A sharp breath in. pitch: the voice's own, 140..320 Hz, which here only moves the mouth. */
@@ -256,7 +266,7 @@ export function fireBed(r: Rig): void {
 interface PoliceLike { units: { v: Vehicle; state: string }[]; heli: { x: number; y: number; z: number; present: boolean } }
 interface SirenSlot { v: Vehicle; s: Siren; g: GainNode; pan: StereoPannerNode }
 /** How hard each weapon is played: the recipes are written to one scale, and this is the balance between them. */
-export const GUN_LEVEL: Record<WeaponId, number> = { fists: 1, pistol: 1.5, smg: 1.25, shotgun: 1, launcher: 1 };
+export const GUN_LEVEL: Record<WeaponId, number> = { fists: 1, pistol: 1.5, smg: 1.25, shotgun: 1, launcher: 1, molotov: 0.7 };
 const BURN_AT = 20;
 
 export class TroubleSounds {
@@ -290,6 +300,13 @@ export class TroubleSounds {
         const out = core.direct('sfx', GUN_LEVEL[id], 0.3);
         gunshot(core, core.now, out, id, r);
         this.alarm(e.x, e.z);
+        return;
+      }
+      // Quiet: a Molotov breaking (ent/molotov.ts): glass, and the fuel catching with a soft whump.
+      if (!e.loud) {
+        if (!core.claim('glass', 3, 0.15)) return;
+        const sg = core.place(e.x, 0.5, e.z, { ref: 10, max: 300, wet: 0.35 });
+        if (sg) shatter(core, core.now + sg.lag, sg.in, r);
         return;
       }
       if (!core.claim('boom', 3, 0.4)) return;

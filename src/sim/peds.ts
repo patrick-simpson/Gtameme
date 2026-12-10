@@ -362,6 +362,13 @@ export class Peds {
     return w.active && !w.pier && w.react <= 0 && w.flee <= 0 && w.cheer <= 0 && !w.inRoad && (w.mode === WALK || w.mode === IDLE);
   }
 
+  /** One person runs from (x, z) for `secs` (ent/molotov.ts: somebody on fire runs). False if they are not in this cast. */
+  panic(p: Person, x: number, z: number, secs: number): boolean {
+    if (this.guest) return false;
+    for (const w of this.walkers) if (w.p === p) { if (!w.active || w.mode === DOWN) return false; this.scare(w, x, z, secs); return true; }
+    return false;
+  }
+
   /** A crash, a bang: everyone within earshot runs from it. */
   alarm(x: number, z: number, radius: number): void {
     if (this.guest) { this.onAlarm?.(x, z, radius); return; }

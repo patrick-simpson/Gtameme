@@ -416,7 +416,7 @@ export function readDmgTail(buf: ArrayBuffer, out: Uint8Array): boolean {
 export const PLAYER_EVENT_BYTES = 4;
 // (Stage 3, step 3 adds longer events with the same first four bytes: see "Weapons between players" below. A page that
 // does not know a code ignores the event, so they needed no new version.)
-export const PlayerEvent = { Horn: 1, Wave: 2, Shout: 3, Fire: 4, Rocket: 5, Blast: 6, Vital: 7, Prop: 8, Held: 9, Crew: 10, Job: 11, Ride: 12, Seats: 13, Look: 14, Emote: 15, Race: 16, Pursuit: 17, Derby: 18, Fireworks: 19, Duck: 20, Chat: 21, Cab: 22, Built: 23, Coop: 24, Convoy: 25, Store: 26, Snow: 27 } as const;
+export const PlayerEvent = { Horn: 1, Wave: 2, Shout: 3, Fire: 4, Rocket: 5, Blast: 6, Vital: 7, Prop: 8, Held: 9, Crew: 10, Job: 11, Ride: 12, Seats: 13, Look: 14, Emote: 15, Race: 16, Pursuit: 17, Derby: 18, Fireworks: 19, Duck: 20, Chat: 21, Cab: 22, Built: 23, Coop: 24, Convoy: 25, Store: 26, Snow: 27, Splash: 28 } as const;
 // Emote (4 bytes): [kind, id, 15, emote id] (game/emotes.ts EMOTES; 0 = stopped). Sent when a player starts or stops one,
 // and again every few seconds while a looping one runs, for anybody who arrives. Relayed unread by the service; a page
 // that does not know code 15 hands it to the weapons code, which ignores codes it does not know: no new version.
@@ -1244,13 +1244,18 @@ export function decodeFire(buf: ArrayBuffer): FireMsg | null {
 
 // Rocket (Event), 16 bytes: "I have launched one from here, going this way". The others fly a picture of it by the
 //   same arithmetic; where it goes off is the Blast that follows, not theirs to work out.
-//   0 kind  1 id  2 PlayerEvent.Rocket  3 unused  4 x u16  6 z u16  8 y i16 (cm)  10 vx i16  12 vy i16  14 vz i16 (cm/s)
+//   0 kind  1 id  2 PlayerEvent.Rocket  3 what u8  4 x u16  6 z u16  8 y i16 (cm)  10 vx i16  12 vy i16  14 vz i16 (cm/s)
+//   what (Dec 9, fire part two unit 3; the byte was unused, so 0 from an older page): 0 a rocket, 1 a Molotov's bottle
+//   (ent/molotov.ts), which falls by BOTTLE_G and breaks into a Splash, not a Blast. An older page flies a bottle as a
+//   rocket picture that simply ends; PROTOCOL_VERSION is unchanged.
 export const ROCKET_BYTES = 16;
-export interface RocketMsg { id: number; x: number; y: number; z: number; vx: number; vy: number; vz: number }
-export function encodeRocket(x: number, y: number, z: number, vx: number, vy: number, vz: number): ArrayBuffer {
+export const ROCKET_BOTTLE = 1;
+export interface RocketMsg { id: number; x: number; y: number; z: number; vx: number; vy: number; vz: number; what: number }
+export function encodeRocket(x: number, y: number, z: number, vx: number, vy: number, vz: number, what = 0): ArrayBuffer {
   const buf = makeFrame(Frame.Event, ROCKET_BYTES - FRAME_HEADER_BYTES);
   const d = new DataView(buf);
   d.setUint8(2, PlayerEvent.Rocket);
+  d.setUint8(3, what & 0xff);
   d.setUint16(4, clampU16((x - TRAFFIC_X0) / TRAFFIC_STEP), true);
   d.setUint16(6, clampU16((z - TRAFFIC_Z0) / TRAFFIC_STEP), true);
   d.setInt16(8, clampI16(y * 100), true);
@@ -1263,8 +1268,33 @@ export function decodeRocket(buf: ArrayBuffer): RocketMsg | null {
   if (d.getUint8(0) !== Frame.Event || d.getUint8(2) !== PlayerEvent.Rocket) return null;
   return {
     id: d.getUint8(1), x: d.getUint16(4, true) * TRAFFIC_STEP + TRAFFIC_X0, z: d.getUint16(6, true) * TRAFFIC_STEP + TRAFFIC_Z0, y: d.getInt16(8, true) / 100,
-    vx: d.getInt16(10, true) / 100, vy: d.getInt16(12, true) / 100, vz: d.getInt16(14, true) / 100,
+    vx: d.getInt16(10, true) / 100, vy: d.getInt16(12, true) / 100, vz: d.getInt16(14, true) / 100, what: d.getUint8(3),
   };
+}
+
+// Splash (Event), 10 bytes (Dec 9, fire part two unit 3): "my Molotov broke here". Everybody draws the glass and the pool
+//   of fire from it (ent/molotov.ts); each browser takes what the pool does to its own player and car, and the town's host
+//   lights the town's cars, props and people. An older page ignores the code (net/index.ts hands codes from Fire up to
+//   fight.ts, which knows none past Vital): no PROTOCOL_VERSION change.
+//   0 kind  1 id  2 PlayerEvent.Splash  3 flags u8 (1 = struck a car square, 2 = a dud: the fire cap was full)
+//   4 x u16  6 z u16  8 y i16 (cm)
+export const SPLASH_BYTES = 10;
+export interface SplashMsg { id: number; flags: number; x: number; y: number; z: number }
+export function encodeSplash(x: number, y: number, z: number, flags: number): ArrayBuffer {
+  const buf = makeFrame(Frame.Event, SPLASH_BYTES - FRAME_HEADER_BYTES);
+  const d = new DataView(buf);
+  d.setUint8(2, PlayerEvent.Splash);
+  d.setUint8(3, flags & 0xff);
+  d.setUint16(4, clampU16((x - TRAFFIC_X0) / TRAFFIC_STEP), true);
+  d.setUint16(6, clampU16((z - TRAFFIC_Z0) / TRAFFIC_STEP), true);
+  d.setInt16(8, clampI16(y * 100), true);
+  return buf;
+}
+export function decodeSplash(buf: ArrayBuffer): SplashMsg | null {
+  if (buf.byteLength < SPLASH_BYTES) return null;
+  const d = new DataView(buf);
+  if (d.getUint8(0) !== Frame.Event || d.getUint8(2) !== PlayerEvent.Splash) return null;
+  return { id: d.getUint8(1), flags: d.getUint8(3), x: d.getUint16(4, true) * TRAFFIC_STEP + TRAFFIC_X0, z: d.getUint16(6, true) * TRAFFIC_STEP + TRAFFIC_Z0, y: d.getInt16(8, true) / 100 };
 }
 
 // Blast (Event), 12 bytes: "something has blown up here" (this player's rocket, the car this player was burning in,
