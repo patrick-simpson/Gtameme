@@ -88,6 +88,42 @@ pause card shows it already).
    out of the sight line (in progress with M3).
 5. **A reset button** ("Start over" on the pause card, and hold Backspace) (in
    progress with M3).
+### Fixes, U10: every voice American, louder and clearer: Dec 10, ET
+
+Builder Opus. Owner (Dec 10 evening): "the speech needs to be louder and clearer and more articulate. They should have an
+American accent." Files: `audio/voices.ts`, `audio/audio.ts`, `audio/radio.ts`, `audio/subtitleText.json` (one line),
+all 36 files in `public/audio/voice/`, new `tools/voices/` (lines.py, cast.py, gen.py, build.py, loud.py, measure.py,
+play.mjs), `tools/radio/gen-react.py` (now a wrapper), `tools/licenses/voices.md`. Judged by analysis only (nothing
+played aloud): BS.1770 loudness, true peak, bandwidth, and every line transcribed back with faster-whisper
+large-v3-turbo and scored against its script (WER).
+- Before: 268 lines in 12 packs; 204 Piper lines (British VCTK and Alba for most DJs, adverts, police and townsfolk;
+  American LJ Speech for Ledger) and 64 Kokoro `am_michael` (Claude FM). Opus 24-32 kbps, loudness -20.6 to -13.5 LUFS
+  per line, true peaks up to +0.25 dBTP (clipped), megaphones 500-3200 Hz hard-clipped, WTPD 320-3300 Hz.
+  WER mean 9.9%, max 167% (barks 18%, WTPD 25%, WDOOF 14%, Cannery 13%; "Move, move, move!" heard as "We've made the milk").
+- After: every line Kokoro-82M v1.0 (Apache-2.0) American voices: af_heart, af_bella, af_nicole, af_aoede, af_kore,
+  af_sarah, af_nova, af_alloy, af_sky, am_michael, am_fenrir, am_puck, and the D-grade am_onyx/eric/liam/echo only as
+  blends into a C+ voice. One voice per character (cast.py): WDOOF puck, Low Tide nicole, Ledger sarah, Cannery fenrir,
+  Fishbone kore, WTPD fenrir/onyx, carols heart, Claude FM michael (unchanged), 16 distinct advert voices, 4 officers,
+  2 dispatchers, 6 men + 7 women for barks. Speed 0.92-0.97 (barks up to 1.05). 80 Hz high-pass + 3 kHz presence; wider
+  AM (180-5200), megaphone (300-5500, drive not clip, one slap) and radio (280-4200) bands. Respellings found by WER: Ow,
+  Doofuses, "A M", hyphenated numbers; Claude FM tip t11 now says "Hold the N key".
+  Every line -16.1 LUFS (-16.6..-15.6), true peak <= -2.0 dBTP in the encoded file. Opus 40 kbps VBR mono, MP3 64 kbps.
+  WER mean 1.1%, max 50% (250/268 lines perfect). Worst five: barks cheer6m "Whoo! Beautiful!" -> "Woo beautifuls" 0.50;
+  WDOOF i0 (spelled call letters, scored against "Double-you, dee...") 0.38; barks hit9m, hit0m ("Ow" heard "How") 0.33;
+  bump9m "right of way" -> "right-of-ways" 0.20. The same files at 24 kbps: barks 2.0% / police 1.1% vs 1.4% / 0.8% at 40.
+- Download: Opus 4.18 -> 6.05 MB in all (lazy per pack as before: barks 0.43 -> 0.64, a station 0.15-0.21 -> 0.24-0.41,
+  ads 0.52 -> 0.79, Claude FM 0.89 + 0.73 -> 1.10 + 0.91); MP3 fallback 3.85 -> 9.20 MB (only browsers without WebM Opus).
+- Mix: voices duck the music, never the reverse. A station's song goes to 0.2 under its DJ (was 0.28); Claude FM's stream
+  to 0.18 (was 0.25). New `AudioCore.songs` node (the station songs pass through it) and `duckSongs`/`songLevel`: a bark
+  heard at > 0.3 (about 7 m) pulls the songs to 0.55 and a megaphone or radio call at > 0.2 to 0.5 for the line, back over
+  0.3 s; Claude FM's stream follows `songLevel()` through setVolume. Bark gain 1.6 -> 1.8, ref 6 -> 7 m, playback-rate
+  wobble 0.97-1.03 -> 0.99-1.01 (pitch variety is now baked in per voice); megaphone 1.3 -> 1.5, radio chatter 0.9 -> 1.1.
+- Tests: new tools/voices/play.mjs (packs sound, all 12 decode in the game with every clip within 1.1 dB of its pack and
+  no clipping, DJ ducks to 0.20 and back, bark ducks to 0.55 and back, megaphone ducks to 0.50, a bark 60 m away does not)
+  ALL PASS; radio/react, access/solo, notice/solo, fire/*.mjs (8) --noshots, fuel/fuel, touch/overlap ALL PASS (fire/props
+  "every fire goes out" failed once in the batch, passed alone, as in U9); boots errors [] at high, q=low, mainland
+  (-480,-2480 q=medium) and --mobile; tsc clean. Regenerate: see tools/licenses/voices.md.
+
 ### Fixes, U9: a busier mainland and Claude FM by default: Dec 10, ET
 
 Builder Opus. Owner (Dec 10 evening): "not enough cars [on the mainland], not enough Bolts, too many traffic barriers;

@@ -1,12 +1,13 @@
 // Voices: the only recorded sound in the game, and none of it recorded. Every line was written for Port Calamity and
-// spoken by Piper (offline neural text-to-speech; voices and licences in tools/licenses/voices.md, credit in the
-// menu's credits line), dressed for its world (a radio's band-pass, a megaphone's grit, a dispatcher's squelch) and
-// packed into a few small sprite files under public/audio/voice/ (Opus in WebM at 24 kbps, MP3 for browsers that
-// cannot): tools in scratch/voices/ made them.
+// spoken by Kokoro-82M (offline neural text-to-speech, American English voices; voices and licences in
+// tools/licenses/voices.md, credit in the menu's settings), dressed for its world (a megaphone's horn, a dispatcher's
+// squelch, an AM station's narrower band), levelled to -16 LUFS each and packed into a few sprite files under
+// public/audio/voice/ (Opus in WebM at 40 kbps, MP3 at 64 kbps for browsers that cannot): tools/voices/ makes them
+// (gen.py speaks, build.py dresses, levels and packs, measure.py checks loudness and transcribes every line back).
 //
 //   dj-<station>   a DJ's links and idents for each generated station: played over the intro of the next song
 //   ads            fake adverts for the town's invented businesses, in between
-//   dj-claudefm    the host of Claude FM (the live stream): Kokoro, not Piper; ClaudeFMDJ below ducks the stream for a line
+//   dj-claudefm    the host of Claude FM (the live stream); ClaudeFMDJ below ducks the stream for a line
 //   police         megaphone lines and radio chatter from a cruiser in a pursuit, placed in the world
 //   barks          what the townsfolk say: bumped, hit, nearly hit, running away, cheering at the derby
 //
@@ -15,7 +16,9 @@
 // over the network: every line is triggered by an event this browser already has.
 //
 // Levels: the radio's voices go to the music bus (they follow the Music slider with the songs), everything placed in
-// the world to the sfx bus (the Effects slider), through core.place() and its reverb send. Kid mode: nobody is hit,
+// the world to the sfx bus (the Effects slider), through core.place() and its reverb send. A voice always sits on top
+// of the music: a DJ pulls their own song down to a fifth, Claude FM's host the stream to under a fifth, and a passer-by
+// or a megaphone close enough to hear pulls the radio down by half while they speak (AudioCore.duckSongs). Kid mode: nobody is hit,
 // so there are no 'hit' barks; every other line is clean for all ages.
 
 import type { Vehicle } from '../core/api';
@@ -28,7 +31,7 @@ import SUB_TEXT from './subtitleText.json';
 import { ACC, subs } from '../core/access';
 
 /** Shown in the menu's settings: what the licences ask for (tools/licenses/voices.md). */
-export const VOICE_CREDIT = 'Spoken lines: Piper text-to-speech. Voices trained on the VCTK corpus and the Alba recordings (University of Edinburgh, CC BY 4.0) and on LJ Speech (public domain). The Claude FM host: Kokoro-82M text-to-speech (Apache-2.0, hexgrad), voice am_michael.';
+export const VOICE_CREDIT = 'Spoken lines: Kokoro-82M text-to-speech (hexgrad, Apache-2.0), American English voices af_heart, af_bella, af_nicole, af_aoede, af_kore, af_sarah, af_nova, af_alloy, af_sky, am_michael, am_fenrir, am_puck, am_onyx, am_eric, am_liam and am_echo.';
 
 type Clip = { id: string; t: number; d: number; kind: string; g: string };
 
@@ -119,6 +122,9 @@ function caption(pack: Pack, c: Clip, delay: number, dur: number): void {
 
 // ── The radio's ──────────────────────────────────────────────────────────────
 
+/** How far a station's song goes down under its DJ (a fifth: the words, not the song, are what you hear). */
+const DJ_DUCK = 0.2;
+
 interface DuckPlayer { duck: GainNode; st: { call: string; seed: number } }
 
 export class RadioVoice {
@@ -184,7 +190,7 @@ export class RadioVoice {
     const clip = pool[Math.floor(Math.random() * pool.length)];
     this.recent.push(clip.id + pack.name); if (this.recent.length > 4) this.recent.shift();
     const g = p.duck.gain, end = at + clip.d;
-    g.cancelScheduledValues(at - 0.2); g.setTargetAtTime(0.28, at - 0.1, 0.12);
+    g.cancelScheduledValues(at - 0.2); g.setTargetAtTime(DJ_DUCK, at - 0.1, 0.1);
     g.setTargetAtTime(1, end + 0.05, 0.35);
     // The voice rides the music bus beside the songs: it follows the Music slider and nothing else.
     this.src = play(c, pack, clip, c.bus.music, at, 1.5);
@@ -211,11 +217,11 @@ const REACT_PRI: Record<string, number> = {
   busted: 3, raceWin: 3, derbyWin: 3, stage: 3, coop: 3, duckSet: 3, receiptSet: 3, wreck: 2, escaped: 2, raceLose: 2, taxi: 2,
   delivery: 2, plow: 2, fish: 2, photo: 2, jump: 1, eventSoon: 1, snow: 1,
 };
-const FM_FIRST = [45, 90], FM_EVERY = [240, 420], FM_DUCK = 0.25, FM_RAMP = 0.6;
+const FM_FIRST = [45, 90], FM_EVERY = [240, 420], FM_DUCK = 0.18, FM_RAMP = 0.6;
 
 /**
  * The host of Claude FM. The stream is YouTube's, so it cannot be mixed: it is pulled down (setVolume, through
- * ClaudeFM.duck) to a quarter over 0.6 s, one line is spoken on the music bus (it follows the Music slider like the
+ * ClaudeFM.duck) to under a fifth over 0.6 s, one line is spoken on the music bus (it follows the Music slider like the
  * stream does), and the stream comes back over 0.6 s. Only counts time while the stream is really playing; stopping
  * (left the car, paused, tab hidden) cuts the line short and puts the volume back. The pack loads on first play.
  */
@@ -399,10 +405,12 @@ export class Voices {
     const clip = pool[Math.floor(Math.random() * pool.length)];
     if (!(c.gainAt(x, 1.6, z, 6, 70) >= 0.004)) return false; // out of earshot: do not spend a voice slot on it (AUD-BUG-09)
     if (!c.claim('bark', 2, clip.d)) return false;
-    const sp = c.place(x, 1.6, z, { bus: 'sfx', ref: 6, max: 70, wet: 0.3 });
+    const sp = c.place(x, 1.6, z, { bus: 'sfx', ref: 7, max: 70, wet: 0.25 });
     if (!sp) return false;
     this.recent.push(clip.id); if (this.recent.length > 5) this.recent.shift();
-    play(c, pk, clip, sp.in, t + sp.lag + delay, 1.6, 0.97 + Math.random() * 0.06);
+    // Each voice already carries its own pitch (tools/voices/cast.py): only the faintest wobble here, so nobody sounds sped up.
+    play(c, pk, clip, sp.in, t + sp.lag + delay, 1.8, 0.99 + Math.random() * 0.02);
+    if (sp.g > 0.3) c.duckSongs(t + sp.lag + delay, clip.d, 0.55);
     this.barkAt = t + clip.d + 1.8 + Math.random() * 2.5;
     this.stats[cat]++; this.last = cat + ':' + clip.id;
     return true;
@@ -451,7 +459,8 @@ export class Voices {
     const sp = c.place(v.x, v.y + 1.4, v.z, { bus: 'sfx', ref: mega ? 16 : 9, max: mega ? 170 : 70, wet: mega ? 0.4 : 0.15 });
     if (!sp) return false;
     this.recent.push(clip.id); if (this.recent.length > 6) this.recent.shift();
-    play(c, pk, clip, sp.in, c.now + sp.lag + 0.05, mega ? 1.3 : 0.9);
+    play(c, pk, clip, sp.in, c.now + sp.lag + 0.05, mega ? 1.5 : 1.1);
+    if (sp.g > 0.2) c.duckSongs(c.now + sp.lag + 0.05, clip.d, 0.5);
     this.stats[kind]++; this.last = kind + ':' + clip.id;
     return true;
   }
@@ -464,7 +473,7 @@ export class Voices {
     if (this.scanT > 0) return;
     this.scanT = 0.3;
     this.pursuit();
-    // The first passer-by is the cue to fetch the barks (half a megabyte), so the first cry is not lost to the download.
+    // The first passer-by is the cue to fetch the barks (about 0.65 MB), so the first cry is not lost to the download.
     if (this.barks.state === 'idle' && this.game.people.list.length) this.barks.load(c);
     const pl = g.player, me = pl.person, t = c.now;
     const list = g.people.list, car = pl.vehicle;

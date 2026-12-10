@@ -725,7 +725,8 @@ export class Radio {
     if (this.station === 0 && this.fm.state === 'failed') this.station = 1;
     const fm = this.station === 0 && !!v && !v.sunk && !this.paused && document.visibilityState !== 'hidden'
       && s.volMaster > 0 && s.volMusic > 0 && this.core.now >= this.tuneAt;
-    this.fm.set(fm, s.volMaster * s.volMusic);
+    // A voice in the world (a passer-by, a megaphone) pulls the stream under it, as it does the songs (AudioCore.duckSongs).
+    this.fm.set(fm, s.volMaster * s.volMusic * this.core.songLevel());
     const now = performance.now(), dt = this.lastKeys ? (now - this.lastKeys) / 1000 : 0;
     this.lastKeys = now;
     const eligible = this.station === 0 && !!v && !v.sunk && !this.paused && document.visibilityState !== 'hidden';
@@ -760,7 +761,7 @@ export class Radio {
     if (!this.player) {
       if (t < this.tuneAt) return;
       const st = STATIONS[this.station - 1];
-      this.player = new StationPlayer(c, st, c.bus.music);
+      this.player = new StationPlayer(c, st, c.songs);
       this.player.start(t + 0.03, this.clock(this.station - 1));
     }
     this.player.pump(t);

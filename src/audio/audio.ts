@@ -50,6 +50,9 @@ const smooth = (t: number): number => { t = clamp(t, 0, 1); return t * t * (3 - 
 export class AudioCore {
   readonly bus: Record<Bus, GainNode>;
   readonly world: GainNode;
+  /** The radio's songs pass through here on their way to the music bus (radio.ts): a voice in the world pulls them under it (duckSongs). */
+  readonly songs: GainNode;
+  private duckFrom = 0; private duckEnd = -1; private duckDepth = 1;
   readonly master: GainNode;
   /** Input of the reverb. One-shots get a send through place(); beds connect their own. */
   readonly reverb: GainNode;
@@ -108,6 +111,8 @@ export class AudioCore {
       bus[b] = g;
     }
     this.bus = bus;
+    this.songs = c.createGain();
+    this.songs.connect(bus.music);
 
     // The reverb: a pre-delay into four combs with a low-pass in each loop, spread left and right. About the price of
     // a dozen biquads, and it is the same four combs for a street (short, bright) and for open water (long, dark).
@@ -233,6 +238,28 @@ export class AudioCore {
     for (let i = 0; i < a.length; i++) if (a[i] <= t) { a[i] = t + seconds; this.played++; return true; }
     this.dropped++;
     return false;
+  }
+
+  /**
+   * A voice is speaking from `at` for `seconds`: the songs go down to `depth` under it and come back after, so the
+   * words sit on top of the radio and not the other way round. Claude FM's stream (not ours to mix) follows songLevel().
+   */
+  duckSongs(at: number, seconds: number, depth = 0.5): void {
+    const fresh = this.now > this.duckEnd + 1.2;
+    const end = fresh ? at + seconds : Math.max(at + seconds, this.duckEnd), d = fresh ? depth : Math.min(depth, this.duckDepth);
+    if (!fresh && end <= this.duckEnd && d >= this.duckDepth) return;
+    const g = this.songs.gain, t0 = Math.max(this.now, at - 0.1);
+    g.cancelScheduledValues(t0); g.setTargetAtTime(d, t0, 0.06); g.setTargetAtTime(1, end + 0.1, 0.3);
+    if (fresh) this.duckFrom = at;
+    this.duckEnd = end; this.duckDepth = d;
+  }
+
+  /** 0..1: where duckSongs has the songs right now. */
+  songLevel(): number {
+    const t = this.now;
+    if (t < this.duckFrom - 0.1 || t > this.duckEnd + 1.5) return 1;
+    if (t <= this.duckEnd + 0.1) return this.duckDepth;
+    return this.duckDepth + (1 - this.duckDepth) * (1 - Math.exp(-(t - this.duckEnd - 0.1) / 0.3));
   }
 
   /** An input for a one-shot at a point in the world: distance, pan, air absorption and a reverb send, or null if nobody could hear it. */
