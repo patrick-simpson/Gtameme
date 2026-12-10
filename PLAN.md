@@ -88,6 +88,30 @@ pause card shows it already).
    out of the sight line (in progress with M3).
 5. **A reset button** ("Start over" on the pause card, and hold Backspace) (in
    progress with M3).
+### Fixes, U2: a lighter fire engine: Dec 10, ET
+
+Builder Opus (`tools/blender/cars.py`, kind `engine` only; other kinds not re-exported, their output unchanged).
+Where the bytes were: three full levels of ~45-byte vertices (LOD0 30k, LOD1 13k, LOD2 3k); the subdivided cab shell
+alone was ~28% of LOD0 and mostly flat box side hidden under the compartment doors; 178 slat boxes (24 vertices
+each); 54 hose-fold boxes; boxes' backs/bottoms buried in the body; 20-segment gauge rings.
+Cuts: `drop_hidden()` (houses.py's ray test, wheels and a road sheet occlude, glass does not) on every level
+(`cull`); the street level is a second node on LOD0's mesh (`street0`: 0 bytes, WHEEL1 left out, loader falls back
+to WHEEL0; no src change, three.js shares the geometry and dequantize skips it once seen); showroom cage
+unsubdivided (`sub`: False); roll-up doors and the hose load are one corrugated sheet each (`_shutter()`, crisp
+grooves darkened through 'dark'); fewer segments on gauges, caps, fender trims, horns, tire (`tire_segs` 32); far
+level: 3 light-bar lenses, one hose load, 4 ladder rungs, shutters double as frames, 45-degree arch stations.
+Sizes: engine.glb 2,284,360 -> 914,432 B (-60%); shipped (optimize.mjs) 782 -> 353 kB, gzip 429 -> 197 kB.
+Tris LOD0/1/2 25,396/12,290/2,638 -> 12,628/(=LOD0)/1,852; wheels 2,409/1,012/132 -> 2,121/-/132.
+cars_far.glb 1,030,008 -> 991,972 B (engine share 119 -> 81 kB; shipped 541 -> 530 kB, gz 208 -> 205).
+engine_n/o.webp 98/172 -> 111/156 kB (more texels now: 20 mm/texel, was 32). Budgets tightened (engine 941,865 B /
+17,235 tris; cars_far 1,021,732 / 26,274); check 47 OK.
+Pictures: scratch/engine14/*_before.png vs *_after.png (front34, panel, rear34, far, far_crop, driving): same at
+play distance; street-distance engines now show the showroom detail (slats, gauges). Tests: fire/spread ALL PASS
+(crew sprays at 29 s), fire/net ALL PASS (guest sees kind engine), all 14 kinds load at high and q=low (also with the
+shipped meshopt file swapped in), tsc clean, boots "errors": [] at high and q=low.
+Owed: shipped engine_n.ktx2 is now the biggest engine file (419 kB UASTC, more than the glb); slats are 11 cm (were
+9); the shared street level draws 12.6k tris + interior for engines 16-64 m away (rare vehicle, not timed).
+
 ### Fixes, U1: phone keys no longer overlap (the chat key sat on FIRE): Dec 10, ET
 
 Builder. On a sideways 844x390 phone the four small keys (REPLAY, PHOTO, EMOTE, CHAT) ran down the right edge from the

@@ -1,6 +1,7 @@
 # Port Calamity's cars, modelled in Blender by script and exported as .glb.
 #
-#   blender --factory-startup --python tools/blender/cars.py --python-expr "import bpy; bpy.ops.wm.quit_blender()" -- sedan [--no-render] [--no-export] [--no-tex]
+#   blender --factory-startup --python tools/blender/cars.py --python-expr "import os; os._exit(0)" -- sedan [--no-render] [--no-export] [--no-tex]
+#   (os._exit: the stock quit_blender() expression hangs Blender 5.2 after a run)
 #   (with its window showing, never --background: the owner watches the screen)
 #   blender --background --factory-startup --python tools/blender/cars.py -- --wheel-tex      (the shared tire maps)
 #
@@ -44,6 +45,9 @@
 # its writing, lamp internals, underside and full cabin, drawn for the few
 # cars nearest the camera; 1 the street car; 2 the cage, for distance and for
 # phones), and four empties, HEAD_L/R and TAIL_L/R, where the glow sprites go.
+# Three per-kind switches keep a big rare vehicle small (the engine, Dec 10 U2): 'cull' drops faces nobody outside can
+# see (drop_hidden), 'street0' makes LOD1 a second node on LOD0's mesh (no bytes; WHEEL1 left out, the loader falls
+# back to WHEEL0) and unwraps/bakes the showroom level alone, 'sub': False leaves the showroom cage unsubdivided.
 # Material names are the contract with src/ent/vehicleAssets.ts: the lamp_*
 # sections light separately there, 'glass' carries how opaque each pane is in
 # the alpha of its vertex colour, and any other name is drawn with the
@@ -232,7 +236,8 @@ VEHICLES = {
         front={(0, 1): A_, (1, 1): H_, (2, 1): H_, (3, 1): G_, (4, 1): G_, (3, 2): G_, (4, 2): G_},
         rear={(0, 1): T_, (0, 2): T_, (1, 1): T_, (1, 2): T_}, trunk=False, bench=False, rub=False, rr=0.55, spokes=10,
         bumper_pm=CHROME, tuck=0.01, shd=0.06, mirror=2.0, handles=[], flap=False, aerial=False, mud=True, dual=True,
-        cab_end=1.80, cab_belt=1.66, seat_e=0.82, exhausts=(0.95,), plate_r_y=0.72, paint=(0.52, 0.018, 0.012)),
+        cab_end=1.80, cab_belt=1.66, seat_e=0.82, exhausts=(0.95,), plate_r_y=0.72, paint=(0.52, 0.018, 0.012),
+        cull=True, street0=True, sub=False, tire_segs=32, arch_far=45),
 }
 
 
@@ -599,7 +604,7 @@ class Car:
             if inside(z) and all(abs(z - k) > 0.028 for k in ks): ks.append(z)
         arch = []
         for zc in (s.zF, s.zR):
-            arch += [zc + s.Rc + 0.035, zc - s.Rc - 0.035] + [zc + s.Rc * cos(radians(a)) for a in range(0, 181, 15 if s.hi else 30)]
+            arch += [zc + s.Rc + 0.035, zc - s.Rc - 0.035] + [zc + s.Rc * cos(radians(a)) for a in range(0, 181, s.g('arch_step', 15) if s.hi else s.g('arch_far', 30))]
         # An arch station too close to a key one makes a sliver the glass insets cannot fit in (it threw spikes out of the
         # cruiser's rear quarter); the key station stands in for it, the arch height being exact at any z.
         return sorted([c0, c1] + ks + [z for z in arch if inside(z) and all(abs(z - k) > (0.045 if s.hi else 0.025) for k in ks)], reverse=True)
@@ -790,7 +795,9 @@ class Car:
         ob = bpy.data.objects.new('shell', me); bpy.context.scene.collection.objects.link(ob)
         m = ob.modifiers.new('mirror', 'MIRROR'); m.use_axis = (True, False, False); m.use_clip = True; m.merge_threshold = 0.0005
         # LOD1 is the cage itself: decimating the subdivided skin tore the lamps and glass into shards.
-        if lod == 0: m = ob.modifiers.new('sub', 'SUBSURF'); m.levels = 1
+        # ('sub': False keeps the showroom level's cage unsubdivided too: the engine is a box, and one subdivision only
+        # quartered its flat sides.)
+        if lod == 0 and s.g('sub', True): m = ob.modifiers.new('sub', 'SUBSURF'); m.levels = 1
         apply_mods(ob)
 
         bm = bmesh.new(); bm.from_mesh(me)
@@ -1343,7 +1350,7 @@ class Car:
             v, f, band = lathe(prof, 12)
             bm = new_bm(v, f, mats=['tire' if b < 4 else 'rim' for b in band]); orient(bm, ('dir', (1, 0, 0), len(f) - 1))
             return to_obj(bm, 'wheel1')
-        ts = 40 if s.hi else 32; grooves = []
+        ts = s.g('tire_segs', 40) if s.hi else 32; grooves = []
         if s.hi:
             # Three grooves round the tread, cut into the profile; the blocks between are hinted as below.
             g = h * 0.1; prof = [(-h * 0.9, rr), (-h, R * 0.8), (-h * 0.88, R * 0.976)]
@@ -1462,6 +1469,55 @@ def bake(ob, occluders=(), ground=True, reach=0.5, floor=0.12, rays=True):
     col.data.foreach_set('color', out)
     me.color_attributes.active_color = col
     me.color_attributes.render_color_index = me.color_attributes.find('Col')
+
+
+def _hemi(n_az=8, elev=(8, 30, 55)):
+    d = [(0.0, 0.0, 1.0)]
+    for k, e in enumerate(elev):
+        for i in range(n_az):
+            a = 2 * pi * (i + 0.5 * k) / n_az
+            d.append((cos(radians(e)) * cos(a), cos(radians(e)) * sin(a), sin(radians(e))))
+    return d
+
+
+HEMI = _hemi()
+
+
+def drop_hidden(ob, occluders=()):
+    """'cull' kinds (the engine): delete the faces of a joined level nobody outside the car can ever see (the skin
+    under the compartment doors, the backs and inner ends of boxes stood on or into the body, box bottoms on the
+    roof). As houses.py: a face goes only when every ray of a 25-direction hemisphere, from its centre and from points
+    3 % in from each corner and edge, reaches a face turned toward the eye at the far end of that ray (faces turned
+    away are culled in the game and hide nothing). Glass hides nothing (the cabin is seen through it); the wheels
+    and a road sheet do. Run before bake() and unwrap(), so the maps never spend texels on what was dropped."""
+    me = ob.data; gi = MI['glass']
+    V = [v.co.copy() for v in me.vertices]; F = [list(p.vertices) for p in me.polygons if p.material_index != gi]
+    for ome, M in occluders:
+        n = len(V); V += [M @ v.co for v in ome.vertices]; F += [[n + i for i in p.vertices] for p in ome.polygons]
+    n = len(V); V += [Vector((-40, -40, 0)), Vector((-40, 40, 0)), Vector((40, 40, 0)), Vector((40, -40, 0))]; F.append([n, n + 1, n + 2, n + 3])
+    tree = BVHTree.FromPolygons(V, F, epsilon=0.0)
+    bm = bmesh.new(); bm.from_mesh(me); bm.normal_update(); kill = []
+    for f in bm.faces:
+        if f.material_index == gi or f.calc_area() < 1e-10: continue
+        nrm = f.normal; t = nrm.orthogonal().normalized(); b = nrm.cross(t)
+        P_ = [v.co for v in f.verts]; c = f.calc_center_median(); k = len(P_)
+        S = [c] + [c + 0.97 * (p - c) for p in P_] + [c + 0.97 * ((P_[i] + P_[(i + 1) % k]) / 2 - c) for i in range(k)]
+        seen = False
+        for s0 in S:
+            o = s0 + nrm * 1e-3
+            for dx, dy, dz in HEMI:
+                d = t * dx + b * dy + nrm * dz; q = o; hid = False
+                for _ in range(12):
+                    loc, nn, _i, _d = tree.ray_cast(q, d, 1e4)
+                    if loc is None: break
+                    if nn.dot(d) > 0: hid = True; break
+                    q = loc + d * 1e-4
+                if not hid: seen = True; break
+            if seen: break
+        if not seen: kill.append(f)
+    bmesh.ops.delete(bm, geom=kill, context='FACES')
+    bm.to_mesh(me); bm.free()
+    return len(kill)
 
 
 def shade(ob, angle=50, keep=False):
@@ -1646,10 +1702,13 @@ def bake_maps(kind, sets, P):
     bm = bmesh.new(); bmesh.ops.create_grid(bm, x_segments=1, y_segments=1, size=30)
     gme = bpy.data.meshes.new('bakeground'); bm.to_mesh(gme); bm.free()
     ground = bpy.data.objects.new('bakeground', gme); sc.collection.objects.link(ground)
-    for b, w in sets: b.hide_render = True; w.hide_render = True
+    for b, w in sets:
+        b.hide_render = True
+        if w: w.hide_render = True
     gi = MI['glass']
     for level in (0, 1):
         body, wheel = sets[level]
+        if wheel is None: continue
         dup = body.copy(); dup.data = body.data.copy(); sc.collection.objects.link(dup); dup.hide_render = False
         bm = bmesh.new(); bm.from_mesh(dup.data)
         bmesh.ops.delete(bm, geom=[f for f in bm.faces if f.material_index == gi], context='FACES')
@@ -1667,7 +1726,9 @@ def bake_maps(kind, sets, P):
             bpy.ops.object.bake(type=typ, normal_space='TANGENT', margin=margin, use_clear=False)
         for o in insts + [dup]: bpy.data.objects.remove(o)
     bpy.data.objects.remove(ground)
-    for b, w in sets: b.hide_render = False; w.hide_render = False
+    for b, w in sets:
+        b.hide_render = False
+        if w: w.hide_render = False
     # The relief has done its job; the exporter should not go looking at it.
     for m in mats:
         nt = m.node_tree
@@ -2190,6 +2251,28 @@ def _quad(name, pts, mat, tint, normal):
     bm = new_bm(pts, [(0, 1, 2, 3)], mat=mat); orient(bm, ('dir', normal, 0)); return to_obj(bm, name, tint)
 
 
+def _shutter(name, base, u, v, out, wu, hv, pitch, depth, mat, tint, soft=False):
+    """A roll-up door as one corrugated sheet (Dec 10, U2): `base` its centre, wu wide along u, hv tall along v,
+    standing `depth` proud along `out` on each slat's face, with a sharp groove between slats. About five vertices a
+    slat where each slat used to be a box of 24 on a flat shutter."""
+    n = max(1, round(hv / pitch)); vs, fs = [], []
+    # soft: a V round each slat (no sharp edge, so two vertices a row where the flat-topped crisp one needs four).
+    prof = [(0.0, 0.0), (0.5, depth)] if soft else [(0.0, 0.0), (0.18, depth), (0.82, depth)]
+    rows = [((i + a) / n, d) for i in range(n) for a, d in prof] + [(1.0, 0.0)]
+    for t, d in rows:
+        for e in (-0.5, 0.5):
+            vs.append(tuple(base[i] + u[i] * e * wu + v[i] * (t - 0.5) * hv + out[i] * d for i in range(3)))
+    for r in range(len(rows) - 1):
+        a = 2 * r; fs.append((a, a + 1, a + 3, a + 2))
+    bm = new_bm(vs, fs, mat=mat)
+    # The grooves are shadow lines (bake() darkens by 'dark'), as the gaps between the old slat boxes were.
+    dk = bm.verts.layers.float.new('dark'); bm.verts.ensure_lookup_table()
+    for r, (_, d) in enumerate(rows):
+        if d == 0.0 and 0 < r < len(rows) - 1:
+            for v in (bm.verts[2 * r], bm.verts[2 * r + 1]): v[dk] = 0.45
+    orient(bm, ('dir', out, 1)); return to_obj(bm, name, tint)
+
+
 def d_engine(s, lod):
     """Engine No. 9's kit, laid on the tall box the shell makes: roll-up compartments down both sides, the pump panel
     behind the crew cab, steps and grab rails, the reflective stripe and the door legend, the light bar and the
@@ -2204,57 +2287,60 @@ def d_engine(s, lod):
     cab_back = P['mid']                                 # behind the crew door
     pump = (cab_back - 0.04, 1.10)                      # the pump panel, both sides
     comps = [(1.06, -0.42, sill + 0.05), (-0.46, za, sill + 0.05), (za - 0.04, zb + 0.04, P['R'] + Rr + 0.14), (zb, -4.93, sill + 0.05)]
-    ribs = 0.09
+    ribs = 0.11                                         # slat pitch of the roll-up doors
     for sx in (1, -1):
         xo = sx * hw
         # Roll-up doors: a black frame stood into the body (it hides the belt's step), the satin shutter, its slats.
         for z0, z1, y0 in comps:
             zc = (z0 + z1) / 2; w = z0 - z1; h = top - y0; ym = (y0 + top) / 2
+            if lod:
+                # The far level: the shutter alone, deep enough to stand in for the frame too.
+                I('shutter', (sx * (hw - 0.01), ym, zc), (0.07, h + 0.03, w + 0.03), 'rim', ALU)
+                continue
             I('comp_frame', (sx * (hw - 0.03), ym, zc), (0.09, h + 0.05, w + 0.05), 'trim', BLK)
-            I('shutter', (sx * (hw + 0.02), ym, zc), (0.012, h - 0.02, w - 0.03), 'rim', ALU)
             if hi:
-                n = int((h - 0.14) / ribs)
-                for i in range(n):
-                    I('slat', (sx * (hw + 0.028), y0 + 0.13 + (i + 0.5) * (h - 0.16) / n, zc), (0.006, 0.01, w - 0.05), 'rim', 0.8)
-                I('door_bar', (sx * (hw + 0.03), y0 + 0.06, zc), (0.024, 0.08, w - 0.03), 'chrome', 0.85, bevel=0.008 * bv)
-                I('door_handle', (sx * (hw + 0.045), y0 + 0.06, zc), (0.025, 0.035, 0.22), 'trim', BLK, bevel=0.006 * bv)
-            if not lod: I('rub_rail', (sx * (hw + 0.015), y0 - 0.025, zc), (0.05, 0.04, w + 0.05), 'chrome', 0.8, bevel=0.01 * bv)
+                out.append(_shutter('shutter', (sx * (hw + 0.02), ym, zc), (0, 0, 1), (0, 1, 0), (sx, 0, 0), w - 0.03, h - 0.02, ribs, 0.008, 'rim', 0.72))
+                I('door_bar', (sx * (hw + 0.03), y0 + 0.06, zc), (0.024, 0.08, w - 0.03), 'chrome', 0.85)
+                I('door_handle', (sx * (hw + 0.045), y0 + 0.06, zc), (0.025, 0.035, 0.22), 'trim', BLK)
+            else: I('shutter', (sx * (hw + 0.02), ym, zc), (0.012, h - 0.02, w - 0.03), 'rim', ALU)
+            I('rub_rail', (sx * (hw + 0.015), y0 - 0.025, zc), (0.05, 0.04, w + 0.05), 'chrome', 0.8, bevel=0.01 * bv)
         # The rear arch: a polished fender trim round it.
         if not lod:
-            v, f, _ = lathe([(0, Rr + 0.02), (0, Rr + 0.09)], 14, radians(-90), radians(90), (0, P['R'], zR))
+            v, f, _ = lathe([(0, Rr + 0.02), (0, Rr + 0.09)], 10, radians(-90), radians(90), (0, P['R'], zR))
             v = [(xo + sx * 0.012, yy, zz) for x, yy, zz in v]
             bm = new_bm(v, f, mat='chrome'); orient(bm, ('dir', (sx, 0, 0), 0)); out.append(to_obj(bm, 'fender', 0.85))
         # The pump panel: brushed steel, two big gauges, a row of small ones, discharges with colour tags, the big
         # intake with its hex cap, levers, and a work light over it.
         z0, z1 = pump; zc = (z0 + z1) / 2; w = z0 - z1; y0, y1 = sill + 0.02, top
-        I('pump_frame', (sx * (hw - 0.03), (y0 + y1) / 2, zc), (0.09, y1 - y0 + 0.04, w + 0.04), 'trim', BLK)
-        I('pump_panel', (sx * (hw + 0.012), (y0 + y1) / 2, zc), (0.012, y1 - y0 - 0.02, w - 0.03), 'rim', 0.78)
+        if lod: I('pump_panel', (sx * (hw - 0.012), (y0 + y1) / 2, zc), (0.06, y1 - y0 + 0.02, w + 0.02), 'rim', 0.78)
+        else:
+            I('pump_frame', (sx * (hw - 0.03), (y0 + y1) / 2, zc), (0.09, y1 - y0 + 0.04, w + 0.04), 'trim', BLK)
+            I('pump_panel', (sx * (hw + 0.012), (y0 + y1) / 2, zc), (0.012, y1 - y0 - 0.02, w - 0.03), 'rim', 0.78)
         xf = sx * (hw + 0.018); dep = 0.03 * sx
         if hi:
             for k, zz in enumerate((zc + 0.15, zc - 0.15)):
-                out.append(ring('gauge_bezel', (xf, 2.05, zz), 0.075, 0.095, dep * 1.2, 'x', 'chrome', 0.9, segs=20))
-                out.append(ring('gauge_face', (xf, 2.05, zz), 0, 0.076, dep * 0.5, 'x', 'trim', WHITE, segs=20))
+                # Bezel and face as two stacked discs: the face hides the bezel's middle (dropped as hidden).
+                out.append(ring('gauge_bezel', (xf, 2.05, zz), 0, 0.095, dep * 1.2, 'x', 'chrome', 0.9, segs=14))
+                out.append(ring('gauge_face', (xf, 2.05, zz), 0, 0.076, dep * 1.3, 'x', 'trim', WHITE, segs=14))
                 I('needle', (xf + dep * 0.6, 2.05 + 0.02, zz - 0.02), (0.004, 0.06, 0.008), 'trim', RED, pitch=radians(35 + 50 * k))
             for i in range(5):
                 zz = z0 - 0.09 - i * (w - 0.18) / 4
-                out.append(ring('small_bezel', (xf, 1.83, zz), 0.03, 0.04, dep, 'x', 'chrome', 0.9, segs=12))
-                out.append(ring('small_face', (xf, 1.83, zz), 0, 0.031, dep * 0.4, 'x', 'trim', WHITE, segs=12))
+                out.append(ring('small_bezel', (xf, 1.83, zz), 0, 0.04, dep, 'x', 'chrome', 0.9, segs=6))
+                out.append(ring('small_face', (xf, 1.83, zz), 0, 0.031, dep * 1.15, 'x', 'trim', WHITE, segs=6))
             tags = [(0.62, 0.02, 0.01), (0.02, 0.1, 0.55), (0.8, 0.6, 0.02), (0.05, 0.4, 0.06)]
             for i, tg in enumerate(tags):
                 zz = z0 - 0.1 - i * (w - 0.2) / 3
                 I('tag', (xf + 0.002 * sx, 1.6, zz), (0.006, 0.06, 0.11), 'trim', tg)
                 I('lever', (xf + dep * 2, 1.45, zz), (0.12, 0.018, 0.018), 'chrome', 0.9)
-                I('lever_knob', (xf + dep * 4.2, 1.45, zz), (0.03, 0.03, 0.03), 'trim', tg, bevel=0.01 * bv)
-                out.append(ring('discharge', (xf, 1.1, zz), 0, 0.055, dep * 3.2, 'x', 'chrome', 0.85, segs=12))
-                out.append(ring('discharge_cap', (xf + dep * 3.2, 1.1, zz), 0, 0.072, dep * 1.1, 'x', 'chrome', 0.9, segs=8))
-            out.append(ring('intake', (xf, 0.86, zc), 0, 0.11, dep * 4, 'x', 'chrome', 0.85, segs=16))
+                I('lever_knob', (xf + dep * 4.2, 1.45, zz), (0.03, 0.03, 0.03), 'trim', tg)
+                out.append(ring('discharge', (xf, 1.1, zz), 0, 0.055, dep * 3.2, 'x', 'chrome', 0.85, segs=8))
+                out.append(ring('discharge_cap', (xf + dep * 3.2, 1.1, zz), 0, 0.072, dep * 1.1, 'x', 'chrome', 0.9, segs=6))
+            out.append(ring('intake', (xf, 0.86, zc), 0, 0.11, dep * 4, 'x', 'chrome', 0.85, segs=12))
             out.append(ring('intake_cap', (xf + dep * 4, 0.86, zc), 0, 0.16, dep * 1.6, 'x', 'chrome', 0.9, segs=6))
             I('panel_light', (sx * (hw + 0.05), y1 - 0.06, zc), (0.06, 0.05, w * 0.6), 'lamp_rev', bevel=0.01)
         elif not lod:
             for zz in (zc + 0.15, zc - 0.15): out.append(ring('gauge', (xf, 2.05, zz), 0, 0.095, dep, 'x', 'trim', WHITE, segs=10))
             out.append(ring('intake_cap', (xf, 0.86, zc), 0, 0.16, dep * 4, 'x', 'chrome', 0.9, segs=6))
-            I('pump_caps', (xf + dep, 1.1, zc), (0.06, 0.12, w * 0.8), 'chrome', 0.85)
-        else:
             I('pump_caps', (xf + dep, 1.1, zc), (0.06, 0.12, w * 0.8), 'chrome', 0.85)
         I('pump_step', (sx * (hw + 0.05), sill - 0.05, zc), (0.22, 0.04, w + 0.02), 'rim', 0.7)
         if lod:
@@ -2290,24 +2376,28 @@ def d_engine(s, lod):
             for body, yy, zz, ht, tint in (('PORT CALAMITY', 1.58, zt, 0.085, GOLD), ('FIRE DEPT.', 1.44, zt, 0.12, GOLD),
                                            ('ENGINE 9', 1.55, zc2, 0.11, WHITE), ('WE TRIED', 1.42, zc2, 0.075, GOLD)):
                 out.append(text('legend', body, (sx * (hw + 0.009), yy, zz), (0, 0, -sx), (0, 1, 0), ht, 'trim', tint, squeeze=0.9))
-            out.append(ring('badge_rim', (sx * (hw + 0.004), 0.98, zt), 0.1, 0.12, sx * 0.008, 'x', 'trim', GOLD, segs=20))
-            out.append(ring('badge', (sx * (hw + 0.004), 0.98, zt), 0, 0.101, sx * 0.006, 'x', 'trim', RED, segs=20))
+            out.append(ring('badge_rim', (sx * (hw + 0.004), 0.98, zt), 0.1, 0.12, sx * 0.008, 'x', 'trim', GOLD, segs=14))
+            out.append(ring('badge', (sx * (hw + 0.004), 0.98, zt), 0, 0.101, sx * 0.006, 'x', 'trim', RED, segs=14))
     # The front: a painted visor over the screen with the engine's number, the light bar on the roof, warning lamps
     # in the face, air horns and the siren speaker on the bumper.
     zn = s.face[1][2]; T = P['bumper_top'][0]; zbump = P['nose'] - 0.1
     I('visor', (0, roof - 0.1, P['header'] + 0.04), (2 * P['xr'][0] - 0.02, 0.2, 0.16), 'paint', bevel=0.02 * bv)
     I('bar_base', (0, roof + 0.03, P['header'] - 0.32), (1.9, 0.05, 0.34), 'trim', BLK)
-    for i in range(6):
-        x = (i - 2.5) * 0.31; red = i not in (2, 3)
+    # (The far level: three lenses, a red pair, a clear pair and a red pair, and no cap.)
+    for i in ((0, 2, 4) if lod else range(6)):
+        x = ((i + 0.5) - 2.5) * 0.31 if lod else (i - 2.5) * 0.31; red = i not in (2, 3)
+        if lod:
+            I('bar_lens', (x, roof + 0.115, P['header'] - 0.32), (0.6, 0.12, 0.3), 'lamp_tail' if red else 'lamp_head', RED if red else (0.9, 0.92, 0.95))
+            continue
         I('bar_lens', (x, roof + 0.115, P['header'] - 0.32), (0.29, 0.12, 0.3), 'lamp_tail' if red else 'lamp_head',
           RED if red else (0.9, 0.92, 0.95), bevel=0.02 * bv)
-    I('bar_cap', (0, roof + 0.18, P['header'] - 0.32), (1.88, 0.016, 0.3), 'trim', BLK)
+    if not lod: I('bar_cap', (0, roof + 0.18, P['header'] - 0.32), (1.88, 0.016, 0.3), 'trim', BLK)
     for sx in (1, -1):
         I('face_warn', (sx * 0.95, 1.42, zn + 0.01), (0.26, 0.11, 0.03), 'lamp_tail', RED, bevel=0.01 * bv)
         I('roof_warn', (sx * (hw - 0.12), roof - 0.07, P['header'] + 0.13), (0.16, 0.1, 0.03), 'lamp_tail', RED, bevel=0.01 * bv)
         if not lod:
             for k, ln in enumerate((0.42, 0.3)):
-                v, f, _ = lathe([(0, 0.025), (ln, 0.032), (ln + 0.01, 0.06), (ln + 0.01, 0.0)], 10)
+                v, f, _ = lathe([(0, 0.025), (ln, 0.032), (ln + 0.01, 0.06), (ln + 0.01, 0.0)], 8)
                 c = (sx * (0.55 + 0.1 * k), T + 0.06, zbump - 0.3)
                 v = [(c[0] + yy, c[1] + zz, c[2] + x) for x, yy, zz in v]
                 bm = new_bm(v, f, mat='chrome'); orient(bm, ('out', (c[0], c[1], c[2] + ln / 2))); out.append(to_obj(bm, 'air_horn', 0.9))
@@ -2323,17 +2413,22 @@ def d_engine(s, lod):
     I('gun_base', (0, roof + 0.05, zg), (0.3, 0.1, 0.3), 'trim', BLK, bevel=0.02 * bv)
     I('gun_riser', (0, roof + 0.3, zg), (0.11, 0.45, 0.11), 'rim', 0.8)
     I('gun_barrel', (0, roof + 0.62, zg + 0.22), (0.09, 0.09, 0.62), 'chrome', 0.9, pitch=radians(-18))
-    I('gun_tip', (0, roof + 0.74, zg + 0.55), (0.13, 0.13, 0.12), 'chrome', 0.9, pitch=radians(-18), bevel=0.02 * bv)
+    if not lod: I('gun_tip', (0, roof + 0.74, zg + 0.55), (0.13, 0.13, 0.12), 'chrome', 0.9, pitch=radians(-18), bevel=0.02 * bv)
     hb0, hb1 = -0.6, -4.95
     if not lod: I('bed_floor', (0, roof + 0.012, (hb0 + hb1) / 2), (2 * hw - 0.2, 0.024, hb0 - hb1), 'rim', 0.55)
     for sx in (1, -1):
         I('bed_rail', (sx * (hw - 0.08), roof + 0.17, (hb0 + hb1) / 2), (0.05, 0.3, hb0 - hb1), 'rim', 0.7, bevel=0.01 * bv)
     hose = (0.55, 0.42, 0.22)
-    nf = 18 if hi else 9
-    for lane, x in enumerate((-0.6, 0.0, 0.6)):
+    nf = 12 if hi else 7
+    if lod: I('hose_load', (0, roof + 0.2, (hb0 + hb1) / 2 - 0.15), (1.76, 0.34, hb0 - hb1 - 0.4), 'seat', (0.56, 0.46, 0.3))
+    for lane, x in enumerate(() if lod else (-0.6, 0.0, 0.6)):
         tint = hose if lane != 1 else (0.6, 0.6, 0.55)
         I('hose_load', (x, roof + 0.2, (hb0 + hb1) / 2 - 0.15), (0.56, 0.34, hb0 - hb1 - 0.4), 'seat', tint, bevel=0.03 * bv)
-        if not lod:
+        if hi:
+            # The folds of the load as one corrugated sheet on its top.
+            out.append(_shutter('hose_fold', (x, roof + 0.37, (hb0 + hb1) / 2 - 0.15), (1, 0, 0), (0, 0, 1), (0, 1, 0), 0.54,
+                                hb0 - hb1 - 0.5, (hb0 - hb1 - 0.5) / nf, 0.035, 'seat', tuple(c * 0.75 for c in tint)))
+        elif not lod:
             for i in range(nf):
                 z = hb1 + 0.3 + i * (hb0 - hb1 - 0.6) / (nf - 1)
                 I('hose_fold', (x, roof + 0.37, z), (0.54, 0.035, 0.05), 'seat', tuple(c * 0.75 for c in tint))
@@ -2341,7 +2436,7 @@ def d_engine(s, lod):
     lx, ly, l0, l1 = 0.62, roof + 0.62, 1.2, -4.85
     for q in (-0.22, 0.22):
         I('ladder_rail', (lx + q, ly, (l0 + l1) / 2), (0.05, 0.1, l0 - l1), 'rim', 0.85)
-    nr = int((l0 - l1) / (0.6 if lod else 0.3))
+    nr = int((l0 - l1) / (2.0 if lod else 0.3))
     for i in range(nr + 1):
         I('rung', (lx, ly, l1 + 0.1 + i * (l0 - l1 - 0.2) / nr), (0.44, 0.03, 0.03), 'rim', 0.85)
     for z in (() if lod else (0.9, -1.6, -4.4)):
@@ -2350,10 +2445,10 @@ def d_engine(s, lod):
     # The back: the tailboard step, a roll-up door, chevrons, beacons on the top corners.
     zt_ = s.face[-1][2]
     I('tailboard', (0, P['bumper_bot'][1] + 0.02, zt_ - 0.22), (2 * hw - 0.1, 0.06, 0.42), 'rim', 0.7, bevel=0.01 * bv)
-    I('rear_door', (0, (1.32 + top) / 2, zt_ - 0.012), (1.5, top - 1.32, 0.02), 'rim', ALU)
     if hi:
-        for i in range(int((top - 1.32) / ribs)):
-            I('slat', (0, 1.4 + i * ribs, zt_ - 0.026), (1.46, 0.01, 0.006), 'rim', 0.8)
+        I('rear_door', (0, (1.32 + top) / 2, zt_ - 0.007), (1.5, top - 1.32, 0.014), 'trim', BLK)
+        out.append(_shutter('rear_door', (0, (1.32 + top) / 2, zt_ - 0.014), (1, 0, 0), (0, 1, 0), (0, 0, -1), 1.48, top - 1.34, ribs, 0.008, 'rim', 0.72))
+    else: I('rear_door', (0, (1.32 + top) / 2, zt_ - 0.012), (1.5, top - 1.32, 0.02), 'rim', ALU)
     for sx in (1, -1):
         I('beacon', (sx * (hw - 0.18), roof + 0.09, -(P['tail'] - 0.35)), (0.16, 0.16, 0.16), 'lamp_tail', RED, bevel=0.03 * bv)
         I('beacon_amber', (sx * (hw - 0.18), roof - 0.4, zt_ - 0.02), (0.16, 0.12, 0.03), 'lamp_ind', bevel=0.01 * bv)
@@ -2434,6 +2529,7 @@ def render(kind, P, sets, extra=False):
     close = {'cabin': ((0.35, P['H'] + 0.75, P['cowl'] + 1.5), (0.2, P['belt'] - 0.1, P['cowl'] - 0.9)),
              'wheel': ((hw + 1.0, P['R'] + 0.25, zF + 0.75), (hw - 0.1, P['R'], zF))}
     for lod, (body, wheel) in enumerate(sets):
+        if wheel is None: continue
         insts = []
         for sxn in (1, -1):
             for z in (P['wb'] / 2, -P['wb'] / 2):
@@ -2442,7 +2538,8 @@ def render(kind, P, sets, extra=False):
                 if sxn < 0: o.rotation_euler = (0, 0, pi)
                 insts.append(o)
         for b2, w2 in sets:
-            b2.hide_render = b2 is not body; w2.hide_render = True
+            b2.hide_render = b2 is not body
+            if w2: w2.hide_render = True
         for name, pos in list(views.items()) + list(close.items()):
             if lod == 1 or (lod and name != 'front34'): continue
             if name in close:
@@ -2489,6 +2586,11 @@ def _build(kind, do_render=True, do_export=True, extra=False, do_tex=True):
     # 2 the unsubdivided cage for distance and for phones. The functions below still take the old two-way flag.
     for level in (0, 1, 2):
         lod = 1 if level == 2 else 0; car.hi = level == 0
+        if level == 1 and P.get('street0'):
+            # 'street0' (the engine, a rare vehicle): the street level is the showroom mesh itself, a second node on
+            # the same glTF mesh, so it costs the file nothing; its wheel is WHEEL0 (the loader falls back to it).
+            ob = bpy.data.objects.new('LOD1', sets[0][0].data); bpy.context.scene.collection.objects.link(ob)
+            sets.append((ob, None)); stats['LOD1'] = 'LOD0'; continue
         parts = [car.shell(lod), car.bumper(1, lod), car.bumper(-1, lod)]
         # The skin, for anything that has to lie on it (Car.wrap).
         V = []; F = []
@@ -2505,6 +2607,7 @@ def _build(kind, do_render=True, do_export=True, extra=False, do_tex=True):
         for sx in (1, -1):
             for z in (P['wb'] / 2, -P['wb'] / 2):
                 M.append((wheel.data, Matrix.Translation(B(sx * P['track'] / 2, P['R'], z)) @ (Matrix.Rotation(pi, 4, 'Z') if sx < 0 else Matrix.Identity(4))))
+        if P.get('cull'): stats[f'hidden{level}'] = drop_hidden(body, M)
         # The two near levels get their occlusion from a baked map (bake_maps), the far one keeps it in its vertices.
         bake(body, M, rays=level == 2 or not do_tex)
         bake(wheel, ground=False, reach=0.25, floor=0.5)
@@ -2523,7 +2626,7 @@ def _build(kind, do_render=True, do_export=True, extra=False, do_tex=True):
             stats['shards'] = [len(bad)] + bad[:6]
         stats[f'LOD{level}'] = tris(body); stats[f'WHEEL{level}'] = tris(wheel)
     if do_tex:
-        stats['uv'] = unwrap([sets[0][0], sets[1][0]], P['sill'], P.get('uvw'))
+        stats['uv'] = unwrap([sets[0][0]] + ([] if P.get('street0') else [sets[1][0]]), P['sill'], P.get('uvw'))
         if do_export: stats['tex'] = bake_maps(kind, sets, P)
     marks = []
     hd = car.lamp_c.get(1, {}).get('lamp_head'); tl = car.lamp_c.get(-1, {}); tl = tl.get('lamp_brake') or tl.get('lamp_tail')
@@ -2539,7 +2642,9 @@ def _build(kind, do_render=True, do_export=True, extra=False, do_tex=True):
         out = MODELS; os.makedirs(out, exist_ok=True)
         path = os.path.join(out, kind + '.glb')
         bpy.ops.object.select_all(action='DESELECT')
-        for b, w in sets: b.select_set(True); w.select_set(True)
+        for b, w in sets:
+            b.select_set(True)
+            if w: w.select_set(True)
         for o in marks: o.select_set(True)
         bpy.ops.export_scene.gltf(filepath=path, export_format='GLB', use_selection=True, export_yup=True, export_apply=False,
                                   export_texcoords=do_tex, export_normals=True, export_tangents=False, export_materials='EXPORT',
