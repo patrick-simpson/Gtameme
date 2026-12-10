@@ -26,6 +26,7 @@ import { Train } from './train';
 import { DuckLoose } from './duckLoose';
 import { StuntPark } from './stuntPark';
 import { RareWeather } from './rareWeather';
+import { FuelStations } from './stations';
 import { buildStreetsOverlay } from './streetsDebug';
 
 export class World implements WorldApi {
@@ -67,6 +68,8 @@ export class World implements WorldApi {
     this.boxMarks.push(g.col.allBoxes.length);
     // Dithers College (world/dithersCampus.ts): the campus after the real Mayflower Hill, new streets only.
     if (CAMPUS_NEW) { this.parts.push(buildDithersCampus(g, this.mats, this.group)); this.boxMarks.push(g.col.allBoxes.length); }
+    // The filling stations (world/stations.ts, Fixes U8): three on the island, two on the mainland.
+    this.parts.push(new FuelStations(g, this.group)); this.boxMarks.push(g.col.allBoxes.length);
     // New streets: the woods go in last, round every wall that now stands (ground.ts dressTown).
     ground.dressTown();
     // Fireworks over Pelican Pier (fx/fireworks.ts): the Saturday and holiday show, and the stall on the pier.

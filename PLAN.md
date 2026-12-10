@@ -88,6 +88,44 @@ pause card shows it already).
    out of the sight line (in progress with M3).
 5. **A reset button** ("Start over" on the pause card, and hold Backspace) (in
    progress with M3).
+### Fixes, U8: fuel, charge and filling stations: Dec 10, ET
+
+Builder Opus. Owner: "I want cars and the EV to need fuel and battery charge." New `src/game/fuel.ts` (the rules, prices,
+rescue, filling), `src/world/stationSites.ts` (sites + layout as data), `src/world/stations.ts` (drawing, signs, night,
+collision), `tools/blender/station.py` -> `public/models/station.glb` (273.7 KB, 4,014 tris; near/street/far) and
+`station_far.glb` (100.4 KB, 1,452 tris; low + phones), budgets added, check 49 OK. Small edits: `ent/vehicle.ts` (Car.fuel;
+empty = no drive or reverse, brakes and steering work, engine-off coast), `core/api.ts` (Vehicle.fuel), `game/save.ts` (car.fuel,
+cans), `game/index.ts` (wired, prompt, blips), `ui/hud.ts/.css` (E [bar] F gauge on the speed slip, % and gal or % and miles for
+EVs, lamp + blink under 15%, wraps on phones; radar blip kind `fuel`, red square F), `audio/ui.ts` (chime on low/empty),
+`core/cheats.ts` (KILOWATT fills what she drives), `world/buildings.ts` + `mainlandBuildings.ts` RESERVED (no lot on a forecourt),
+`world/business.ts` (the five stations in Places, category Fuel), `world/world.ts`.
+Tanks (gal) / batteries (kWh), minutes flat out on a full one: sedan 14/17, hatch 11/19, coupe 13/15, muscle 16/12, sports
+15/11, pickup 22/14, van 20/13, taxi 15/17, tow 30/12, bus 80/14, cruiser 19/14, engine 50/13, C-Max Hybrid 13.5 gal/30 (gas
+only), Bolt 60 kWh/22, e-scooter 0.47 kWh/22. Load = idle 5% (EV 1%) + throttle x (0.55 + 0.45 x speed share). Measured with
+standing starts (12 s on the bridge deck): sedan 21 min a tank, Bolt 28, C-Max 39. Boats, bikes and the train have none.
+Prices (Maine, Dec 10 2026): regular $3.72/gal (mid $3.99, premium $4.29 on the signs only), Level 2 $0.35/kWh, DC fast
+$0.48/kWh. Fill rates: pump 3.5 gal/s, L2 4 kWh/s, DC 12 kWh/s (Bolt 20%->100%: L2 12 s, DC 4 s). Quantities in tenths, cost =
+qty x price to the cent, receipt toast ("9.8 gal × $3.72 = $36.46"); stops when full, at her last dollar, on G or driving off.
+Gas car at a charger, Bolt at a pump: comic refusal, nothing charged.
+Rules: traffic/parked cars get 20-90% (8% of them 8-20%) the first time she gets in; first car of a new game, mission/job
+cars (held/lent) full; nothing is used while todo.busy (any mission, job, race) or in a lent car; a job that starts under
+15% gets a splash to 15%. Empty: G pours a gas can (2 gal, bought at any station shop door on foot for $14.00 = $6.56 can + 2 x
+$3.72, carry up to 2) or calls a $75 tow that leaves the car at the nearest station's pump (EVs: its DC bay). No portable charger.
+Stations: Pump & Circumstance (Ledger St at Dogfish St, Tinker Row), Running on Fumes Fuel & Charge (Ledger St at Ironbound Ave,
+Fishbone), Last Chance Before the Next One (Strand Blvd at Calamity Ave, by the start), Premium Regrets Gas & Charge (Second
+Thought Ave, The Exits), Topped Off & Ticked Off (Far Bank Rd, Lesser Tepid). Each: canopy with 2 islands x 2 dispensers, L2 post
+and DC cabinet with green bays, brick shop with lit glass, price pylon; names and prices on canvas; night: lit panels, screens,
+warm glass, glowing signs and a light pool. Radar shows stations within 320 m, and the nearest at any range under 30%.
+Multiplayer: fuel is the driving browser's alone and never sent (PROTOCOL_VERSION unchanged). Rule for a guest in a car from
+another browser: it is a new car to this browser, so it gets a level when she first gets in, like any car she takes.
+Tests: new `tools/fuel/fuel.mjs` ALL PASS (28 checks: rates, coast to stop with throttle held, no reverse, toast, gauge+lamp,
+tow, can, pump money/receipt, last-dollar stop, Bolt L2/DC, wrong fuel x2, mission car, splash, radar, Places, save+reload);
+fire/* (8), fx/effects, net/weapons, touch/overlap ALL PASS; boots errors [] at high, q=low, mainland medium, mobile; tsc clean.
+Pictures scratch/fuel17/: st0-4_day/night.png, sheet_day/night/island.png, filling_pump.png, bolt_dc.png, empty_toast.png,
+minimap.png, phone_pump.png. Owed: a portable charger; a guest re-taking a car its host simulated gets a new level (could be
+used to dodge an empty tank in multiplayer); the light pool is a flat oval (no real light on cars); the canopy deck has no
+collision (camera can clip it); stations' draws (~9 each in view) not timed; old saves' cars come back full.
+
 ### Fixes, U3: street detail faster, and on phones: Dec 10, ET
 
 Builder Opus. Owner items 4 and 5. Files: `src/world/urbanDetail.ts`, `src/world/materials.ts`, `src/world/speedscanHQ.ts`.

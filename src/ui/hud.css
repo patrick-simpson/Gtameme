@@ -306,6 +306,24 @@
   background: var(--vermilion);
 }
 
+/* Fuel or charge (game/fuel.ts, Fixes U8): E [bar] F, a per cent or a range, and a lamp that lights at 15%. */
+.hud-fuel { display: none; align-items: center; gap: 0.35em; margin-top: 0.45em; color: var(--ink); }
+.hud-fuel.on { display: flex; }
+.hud-fuel-e, .hud-fuel-f { font-family: var(--f-head); font-weight: 900; font-size: 1.05em; line-height: 1; }
+.hud-fuel-bar { position: relative; flex: 1; height: 0.62em; border: var(--rule) solid var(--ink); background: rgba(20, 33, 61, 0.08); overflow: hidden; }
+.hud-fuel-bar::before { content: ''; position: absolute; inset: 0; background: repeating-linear-gradient(90deg, transparent 0 calc(25% - 1px), rgba(20, 33, 61, 0.45) calc(25% - 1px) 25%); z-index: 1; }
+.hud-fuel-bar i { position: absolute; inset: 0; transform-origin: 0 50%; background: var(--teal, #2a9d8f); transition: transform 0.25s linear; }
+.hud-fuel.ev .hud-fuel-bar i { background: #3f86c9; }
+.hud-fuel.low .hud-fuel-bar i { background: var(--vermilion, #e4572e); }
+.hud-fuel-tx { min-width: 6.6em; text-align: right; font-size: 0.82em; white-space: nowrap; }
+.hud-fuel-lamp { width: 0.7em; height: 0.7em; border-radius: 50%; border: 2px solid var(--ink); background: transparent; flex: none; }
+.hud-fuel.low .hud-fuel-lamp { background: #ffb020; box-shadow: 0 0 0.5em #ffb020; animation: hud-fuel-blink 1s steps(2) 3600; /* an hour, not infinite: the tests' seekUi needs an end */ }
+@keyframes hud-fuel-blink { 50% { background: #e4572e; box-shadow: none; } }
+/* Phones: the speed slip is narrow, so the words go on their own line under the bar. */
+#hud.touch .hud-fuel { flex-wrap: wrap; row-gap: 0.15em; }
+#hud.touch .hud-fuel-bar { min-width: 4em; }
+#hud.touch .hud-fuel-tx { flex-basis: 100%; min-width: 0; }
+
 /* ── Hint line ─────────────────────────────────────────────────────────── */
 
 .hud-hint {

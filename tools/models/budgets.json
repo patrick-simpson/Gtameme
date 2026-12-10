@@ -173,6 +173,14 @@
       "maxBytes": 1305006,
       "maxTriangles": 28903
     },
+    "station.glb": {
+      "maxBytes": 288664,
+      "maxTriangles": 4135
+    },
+    "station_far.glb": {
+      "maxBytes": 105946,
+      "maxTriangles": 1496
+    },
     "taxi.glb": {
       "maxBytes": 1462679,
       "maxTriangles": 30714

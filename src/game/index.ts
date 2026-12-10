@@ -44,6 +44,7 @@ import { CivicPanel } from '../ui/civicPanel';
 import { CasinoFloor } from './casinoFloor';
 import { TownProject } from './project';
 import { Shops } from './shops';
+import { Fuel } from './fuel';
 import { Tutorial } from './tutorial';
 import { Menu } from '../ui/menu';
 import { Navigator } from './nav';
@@ -125,6 +126,8 @@ export class ThingsToDo {
   readonly casino: CasinoFloor;
   readonly civicPanel: CivicPanel;
   readonly shops: Shops;
+  /** Fuel and charge, the filling stations (game/fuel.ts, Fixes U8). */
+  readonly fuel: Fuel;
   /** The optional first hour over the bridge to Tepid Falls, told by Lou (fun queue 2, item 36). */
   readonly tutorial: Tutorial;
   /** The Calamity Courtesy Cab: fast travel from the map (game/travel.ts). */
@@ -190,6 +193,7 @@ export class ThingsToDo {
     this.semester = new Semester(game, this.markers, () => this.busy === null, (id) => this.setBusy(id));
     this.heist = new Heist(game, this.markers, () => this.busy === null, (id) => this.setBusy(id), st.givers.lou.at);
     this.shops = new Shops(game, this.markers);
+    this.fuel = new Fuel(game, () => this.busy);
     this.signs = new ShopSigns(game);
     this.travel = new Cab(game, this);
     this.autopilot = new Autopilot(game);
@@ -324,12 +328,13 @@ export class ThingsToDo {
     this.jobs.update(dt);
     this.gigs.update(dt, !!(this.delivery.prompt || this.jobs.prompt || this.plow.prompt));
     this.shops.update(dt);
-    this.fishing.update(dt, !!(this.missions.prompt || this.semester.prompt || this.heist.prompt || this.racing.prompt || this.pursuit.prompt || this.coop.prompt || this.delivery.prompt || this.jobs.prompt || this.plow.prompt || this.gigs.prompt || this.shops.prompt || this.stores.prompt || this.townsfolk.prompt || this.nightlife.prompt || this.civic.prompt || this.casino.prompt));
+    this.fuel.update(dt);
+    this.fishing.update(dt, !!(this.missions.prompt || this.semester.prompt || this.heist.prompt || this.racing.prompt || this.pursuit.prompt || this.coop.prompt || this.delivery.prompt || this.jobs.prompt || this.plow.prompt || this.gigs.prompt || this.shops.prompt || this.fuel.prompt || this.stores.prompt || this.townsfolk.prompt || this.nightlife.prompt || this.civic.prompt || this.casino.prompt));
     this.tutorial.update(dt);
     const w = this.waypoint;
     if (w) this.markers.put(w.x, w.z, 'goal', 5, 30);
     this.markers.end();
-    this.say(this.missions.prompt ?? this.semester.prompt ?? this.heist.prompt ?? this.racing.prompt ?? this.pursuit.prompt ?? this.coop.prompt ?? this.delivery.prompt ?? this.plow.prompt ?? this.snow.prompt ?? this.jobs.prompt ?? this.gigs.prompt ?? this.shops.prompt ?? this.stores.prompt ?? this.events.prompt ?? this.project.prompt ?? this.nightlife.prompt ?? this.civic.prompt ?? this.casino.prompt ?? this.townsfolk.prompt ?? this.fishing.prompt);
+    this.say(this.missions.prompt ?? this.semester.prompt ?? this.heist.prompt ?? this.racing.prompt ?? this.pursuit.prompt ?? this.coop.prompt ?? this.delivery.prompt ?? this.plow.prompt ?? this.snow.prompt ?? this.jobs.prompt ?? this.gigs.prompt ?? this.shops.prompt ?? this.fuel.prompt ?? this.stores.prompt ?? this.events.prompt ?? this.project.prompt ?? this.nightlife.prompt ?? this.civic.prompt ?? this.casino.prompt ?? this.townsfolk.prompt ?? this.fishing.prompt);
     // M or Tab (Back on a pad): straight to the map.
     if (g.input.eat('map')) { this.menu.tab = 0; g.setPaused(true); }
     const down = !(g.player.health > 0);
@@ -376,6 +381,7 @@ export class ThingsToDo {
       this.finds.blips(out);
       this.project.blips(out);
       this.shops.blips(out);
+      this.fuel.blips(out);
       this.tutorial.blips(out);
       g.chat.blips(out); // fun queue 2, item 29: Follow me badges (game/follow.ts)
       const w = this.waypoint;

@@ -426,7 +426,8 @@ const MARKS: { x: number; z: number; kind: MarkKind }[] = [
 export interface Blip {
   x: number; z: number;
   /** goal: where the business in hand is (mustard). giver: somebody with work (bone, a letter). job: a side job (teal). way: the map's waypoint. */
-  kind: 'goal' | 'giver' | 'job' | 'way';
+  /** fuel: a filling station (game/fuel.ts), a red badge with a pump's F. */
+  kind: 'goal' | 'giver' | 'job' | 'way' | 'fuel';
   /** A fuzzy area instead of a badge: a circle this many meters across the middle of it (game/pursuit.ts). */
   r?: number;
   /** One letter drawn on the badge. */
@@ -562,16 +563,17 @@ class Radar {
       if (b.r) { this.area(c, b, dx, dz, d, kf, rf, ca, sa); continue; }
       const lim = (rf - br * 1.25) / kf, q = d > lim ? lim / d : 1;
       const px = (dx * ca - dz * sa) * q * kf, py = (dx * sa + dz * ca) * q * kf;
-      c.fillStyle = b.kind === 'goal' || b.kind === 'way' ? ACC.c.goal : b.kind === 'job' ? ACC.c.job : BONE;
+      c.fillStyle = b.kind === 'goal' || b.kind === 'way' ? ACC.c.goal : b.kind === 'job' ? ACC.c.job : b.kind === 'fuel' ? '#d8432b' : BONE;
       c.strokeStyle = INK;
       c.lineWidth = Math.max(1.5, br * 0.28);
       c.beginPath();
       if (b.kind === 'goal' || b.kind === 'way') { c.moveTo(px, py - br * 1.2); c.lineTo(px + br * 1.2, py); c.lineTo(px, py + br * 1.2); c.lineTo(px - br * 1.2, py); c.closePath(); }
       else if (ACC.shapes && b.kind === 'job') { for (let i = 0; i < 6; i++) { const a = i * (TAU / 6) + TAU / 12, hx = px + Math.cos(a) * br * 1.15, hy = py + Math.sin(a) * br * 1.15; if (i) c.lineTo(hx, hy); else c.moveTo(hx, hy); } c.closePath(); }
+      else if (b.kind === 'fuel') c.rect(px - br, py - br, br * 2, br * 2);
       else c.arc(px, py, br, 0, TAU);
       c.fill(); c.stroke();
       if (b.label) {
-        c.fillStyle = INK;
+        c.fillStyle = b.kind === 'fuel' ? '#f2e8cf' : INK;
         c.font = `900 ${Math.round(br * 1.5)}px "Big Shoulders Display", "Arial Narrow", sans-serif`;
         c.textAlign = 'center'; c.textBaseline = 'middle';
         c.fillText(b.label, px, py + br * 0.1);
@@ -890,6 +892,8 @@ export class Hud implements HudApi {
   private vname: HTMLElement;
   private mph: HTMLElement;
   private needle: HTMLElement;
+  /** The fuel or charge gauge under the speed (game/fuel.ts, Fixes U8). */
+  private fuelEl: HTMLElement; private fuelBar: HTMLElement; private fuelTx: HTMLElement; private fuelKey = '';
   private hint: HTMLElement;
   private objEl: HTMLElement;
   private objTx: HTMLElement;
@@ -1023,6 +1027,7 @@ export class Hud implements HudApi {
         <svg viewBox="0 0 ${SCALE_MPH} 10" preserveAspectRatio="none" aria-hidden="true">${ticks}<line x1="0" x2="${SCALE_MPH}" y1="10" y2="10"/></svg>
         <div class="hud-needle"><i></i></div>
       </div>
+      <div class="hud-fuel" aria-label="Fuel"><b class="hud-fuel-lamp" title="Low"></b><span class="hud-fuel-e">E</span><div class="hud-fuel-bar"><i></i></div><span class="hud-fuel-f">F</span><span class="hud-fuel-tx hud-lbl"></span></div>
     </div>
   </div>
   <div class="hud-reticle"><i></i><i></i><i></i><i></i><b></b></div>
@@ -1084,6 +1089,7 @@ export class Hud implements HudApi {
     this.vname = q('.hud-vname');
     this.mph = q('.hud-mph');
     this.needle = q('.hud-needle');
+    this.fuelEl = q('.hud-fuel'); this.fuelBar = q('.hud-fuel-bar i'); this.fuelTx = q('.hud-fuel-tx');
     this.hint = q('.hud-hint');
     this.objEl = q('.hud-objective');
     this.objTx = q('.hud-objective-tx');
@@ -1253,6 +1259,23 @@ export class Hud implements HudApi {
    * Plain text is shown as it is.
    */
   prompt(text: string | null): void { this.promptText = text; }
+
+  /**
+   * The fuel gauge on the speed slip (game/fuel.ts): f 0..1 (null hides it), the words beside it (a per cent, a range),
+   * low lights the lamp and reddens the bar, ev swaps the pump letters for a plug's.
+   */
+  fuel(f: number | null, text = '', low = false, ev = false): void {
+    const pct = f === null ? -1 : Math.round(f * 200) / 2;
+    const key = `${pct}|${text}|${low}|${ev}`;
+    if (key === this.fuelKey) return;
+    this.fuelKey = key;
+    this.fuelEl.classList.toggle('on', f !== null);
+    if (f === null) return;
+    this.fuelEl.classList.toggle('low', low);
+    this.fuelEl.classList.toggle('ev', ev);
+    this.fuelBar.style.transform = `scaleX(${Math.max(0, Math.min(1, f)).toFixed(3)})`;
+    this.fuelTx.textContent = text;
+  }
 
   /** The satnav line by the radar ("Turn left on Applejack St, 200 ft"), from game/nav.ts; null hides it. */
   turn(g: Guidance | null): void {

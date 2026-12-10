@@ -16,6 +16,7 @@ import { HQ } from './speedscanHQ';
 import { CS } from './casinoSite';
 import { STREETS_NEW } from './streets';
 import { RAILWAY } from './railway';
+import { STATIONS, ST_HD, siteToWorld } from './stationSites';
 import { groundAt, type CityPlan } from './plan';
 
 export { CATEGORIES, CATEGORY_NAME };
@@ -71,6 +72,11 @@ function landmarks(): [string, Category, number, number, number, number][] {
     ['Loose Change Lodge Casino & Hotel', 'leisure', CS.CX, CS.CZ + CS.PORTE.z0 - 1, 0, -1],
     ['Flounder Field Demolition Derby', 'leisure', -476, -70, -1, 0],
   ];
+  // The filling stations (world/stationSites.ts, Fixes U8): the door is the forecourt's front, on the street.
+  for (const st of STATIONS) {
+    const d = siteToWorld(st, 0, ST_HD - 1);
+    out.push([`${st.name}`, 'fuel', d.x, d.z, Math.sin(st.h), Math.cos(st.h)]);
+  }
   return out;
 }
 

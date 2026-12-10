@@ -68,7 +68,10 @@ export interface SavedPlayer {
   x: number; z: number; h: number;
   health: number; armor: number; money: number;
   hour: number; weather: Weather;
-  car: { kind: VehicleKind; color: number; health: number } | null;
+  /** fuel: the car's tank or battery, 0..1 (game/fuel.ts); missing in older saves (then full). */
+  car: { kind: VehicleKind; color: number; health: number; fuel?: number } | null;
+  /** Gas cans carried (game/fuel.ts), 0..2. Missing in older saves: 0. */
+  cans?: number;
   owned: boolean[]; mags: number[]; spare: number[]; slot: number;
   /** Wanted stars when saved (sim/police.ts reads player.heat), so a reload does not wipe them. Missing in older saves: 0. */
   heat?: number;
@@ -150,12 +153,13 @@ export function sanitize(raw: unknown): SaveDoc {
       health: num(p.health, 100, 1, 100), armor: num(p.armor, 0, 0, 100), money: num(p.money, 0, -1e7, 1e9),
       hour: num(p.hour, 8, 0, 24), weather: wx === 'overcast' || wx === 'fog' || wx === 'rain' || wx === 'snow' ? wx : 'clear',
       car: typeof c.kind === 'string' && c.kind in SPECS
-        ? { kind: c.kind as VehicleKind, color: num(c.color, 0xe4572e, 0, 0xffffff), health: num(c.health, 100, 25, 100) } : null,
+        ? { kind: c.kind as VehicleKind, color: num(c.color, 0xe4572e, 0, 0xffffff), health: num(c.health, 100, 25, 100), fuel: num(c.fuel, 1, 0, 1) } : null,
       owned: arr(p.owned, (x, i) => i === 0 || x === true) as boolean[],
       mags: arr(p.mags, (x, i) => Math.floor(num(x, 0, 0, WEAPONS[i].mag))) as number[],
       spare: arr(p.spare, (x, i) => Math.floor(num(x, 0, 0, WEAPONS[i].reserve))) as number[],
       slot: Math.floor(num(p.slot, 0, 0, n - 1)),
       heat: Math.floor(num(p.heat, 0, 0, 5)),
+      cans: Math.floor(num(p.cans, 0, 0, 2)),
     };
   }
   if (Array.isArray(r.missions)) for (const m of r.missions) if (typeof m === 'string' && m.length < 40 && !d.missions.includes(m)) d.missions.push(m);
@@ -287,9 +291,10 @@ export function capture(game: Game): void {
     x: +p.x.toFixed(2), z: +p.z.toFixed(2), h: +p.h.toFixed(3),
     health: Math.ceil(p.health), armor: Math.ceil(p.armor), money: Math.round(p.money * 100) / 100,
     hour: +game.sky.hour.toFixed(3), weather: game.sky.weather,
-    car: v && !v.wreck && !v.sunk ? { kind: v.spec.kind, color: v.color, health: Math.round(v.health) } : null,
+    car: v && !v.wreck && !v.sunk ? { kind: v.spec.kind, color: v.color, health: Math.round(v.health), fuel: v.fuel !== undefined && v.fuel >= 0 ? +v.fuel.toFixed(4) : 1 } : null,
     owned: w.owned.slice(), mags: w.mags.slice(), spare: w.spare.slice(), slot: w.slot,
     heat: p.heat,
+    cans: game.todo?.fuel?.cans ?? 0,
   };
 }
 
@@ -318,6 +323,7 @@ export function restore(game: Game): boolean {
       v = game.vehicles.spawn(kind, s.x, s.z, s.h, s.car.color);
     }
     v.health = s.car.health;
+    v.fuel = s.car.fuel ?? 1;
     p.enter(v, true);
   }
   return true;

@@ -14,6 +14,7 @@
 //   * Each lot has its own RNG seeded from its index.
 //   * mainlandPlaces.ts (landmarks) draws into the same kit and calls kit.finish() last.
 
+import { STATIONS, siteRect } from './stationSites';
 import { RAILWAY } from './railway';
 import { obbSlices } from './obbSlices';
 import * as THREE from 'three';
@@ -468,6 +469,7 @@ export const RESERVED: Rect[] = STREETS_NEW ? [
   { x0: 176, z0: -1896, x1: 290, z1: -1884 },   // the walk from Front St to the footbridge
   { x0: PD.XE - PD.SW - 8, z0: PD.LOT.z0 - 4, x1: PD.XE + 6, z1: PD.ZF + PD.SD + 6 }, // Pardon's: its lot and store (pardonsSite.ts); no footprint or gap-fill building on them
   ...CAMPUS_BOXES.map((b): Rect => ({ x0: b[0], z0: b[1], x1: b[2], z1: b[3] })), // Dithers College (dithersPlan.ts)
+  ...STATIONS.filter((st) => !st.island).map((st): Rect => siteRect(st, 2)), // the filling stations (stationSites.ts, Fixes U8)
 ] : [];
 
 const hitsR = (a: Rect, b: Rect, m = 0): boolean => a.x0 < b.x1 + m && a.x1 > b.x0 - m && a.z0 < b.z1 + m && a.z1 > b.z0 - m;

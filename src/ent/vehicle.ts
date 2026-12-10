@@ -223,6 +223,8 @@ class Car implements Vehicle {
   sunk = false;
   /** Burnt out (ent/weapons.ts). Nobody drives a wreck, so it is inert already; this only says so. */
   wreck = false;
+  /** Fuel or charge, 0 (empty) to 1 (full); -1 until somebody first drives it (game/fuel.ts). */
+  fuel = -1;
   readonly hl: number;
   readonly hw: number;
 
@@ -1370,7 +1372,10 @@ export class Vehicles implements VehiclesApi {
     let vf = c.vx * sh + c.vz * ch;
     let vr = -c.vx * ch + c.vz * sh;
     const driven = c.driver !== null;
-    const throttle = driven ? clamp(ctl.accel, -1, 1) : 0;
+    let throttle = driven ? clamp(ctl.accel, -1, 1) : 0;
+    // Out of fuel or charge (game/fuel.ts, Fixes U8): the engine is dead, so the pedal that would drive does nothing and the
+    // car coasts (engine-off drag); the one that would brake still brakes, and the wheel still steers.
+    if (c.fuel === 0 && c.driver === 'player' && ((throttle > 0 && vf >= -0.6) || (throttle < 0 && vf <= 0.6))) throttle = 0;
     const wish = driven ? clamp(ctl.steer, -1, 1) : 0;
     const hb = driven && ctl.handbrake;
     const absV = Math.abs(vf);

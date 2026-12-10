@@ -33,6 +33,8 @@ const CHEATS: Cheat[] = [
   },
   { word: 'QUACK', run: () => 'Somewhere in the harbor, something large and yellow feels seen.' },
   { word: 'BADIDEAS', run: (g) => { g.player.weapons.giveAll(); return 'Requisition approved in error. One of everything. Sign nowhere.'; } },
+  // Fixes U8: a full tank or battery in whatever she is driving (game/fuel.ts).
+  { word: 'KILOWATT', run: (g) => (g.todo?.fuel?.refill() ? 'Topped up by a passing benefactor: gas or volts, whichever it eats. No receipt.' : 'KILOWATT tops up the car you are driving. You are driving your feet.') },
   { word: 'DOOFUS', run: (g) => { g.player.money += 99.9; return 'WDOOF 99.9 thanks you for listening. Here is $99.90.'; } },
 ];
 

@@ -119,6 +119,11 @@ export interface Vehicle {
   /** Burnt out by fire and explosion (ent/weapons.ts): driverless, inert, cannot be entered, removed once the player is far away. */
   wreck?: boolean;
   /**
+   * Fuel or charge (game/fuel.ts, Fixes U8): 0 empty .. 1 full, -1 not yet known (set the first time this browser's player
+   * drives it). Only this browser's player's car uses it up; it is never sent over the network. At 0 the engine is dead.
+   */
+  fuel?: number;
+  /**
    * A mission or a job of this browser's player is using this car (game/script.ts, game/activities.ts) and has not let
    * go of it. Alone it means nothing. In a shared town the car stays this player's while it is set: it is not handed
    * to the town when they get out, and the others are shown it as this player's (net/held.ts).

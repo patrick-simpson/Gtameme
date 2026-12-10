@@ -196,6 +196,8 @@ export class UiSounds {
       chime(core, core.now + 0.35, this.out(0.6));
     });
     game.on('booked', () => { booked(core, core.now + 0.1, this.out(0.8), r); });
+    // Fixes U8 (game/fuel.ts): the low-fuel lamp's chime, twice; a lower one when it runs dry.
+    game.on('moment', (e) => { if ((e.kind === 'lowfuel' || e.kind === 'nofuel') && core.claim('fuel', 1, 1)) { chime(core, core.now + 0.02, this.out(0.7), e.kind === 'lowfuel'); if (e.kind === 'lowfuel') chime(core, core.now + 0.32, this.out(0.7), true); } });
     game.on('moment', (e) => { if (e.kind === 'unlock' && core.ctx.state === 'running' && core.claim('unlock', 1, 1.2)) unlockJingle(core, core.now + 0.1, this.out(0.8, 0.15)); });
     progress.onChange((what) => {
       // (Not for the town's bridge appearing on joining it: nobody here earned that.)

@@ -21,6 +21,7 @@
 //     lays; anything painted on top of them uses the polygon-offset decal material
 //     at the same height.
 
+import { STATIONS, siteRect } from './stationSites';
 import * as THREE from 'three';
 import type { Game } from '../core/game';
 import type { WorldPart } from '../core/api';
@@ -157,6 +158,8 @@ class Builder {
     }
     // The container-yard jump gets a whole lane: you land among the stacks, not in one.
     this.clear.push({ x0: 494, x1: 516, z0: 180, z1: 400 });
+    // The filling stations' forecourts (world/stationSites.ts, Fixes U8): no lot is built on them.
+    for (const st of STATIONS) if (st.island) this.clear.push(siteRect(st, 1));
   }
 
   // ── Batches ────────────────────────────────────────────────────────────────
@@ -532,8 +535,12 @@ class Builder {
     pick('gus', 'strand', 34, 310, firstView);
     pick('finch', 'strand', 0, 310, firstView);
 
+    // The filling stations' forecourts (Fixes U8): a lot that reaches one is cut back clear of it, or left empty.
+    const stations = STATIONS.filter((st) => st.island).map((st) => siteRect(st, 1));
     plan.lots.forEach((lot, i) => {
-      const block = plan.blocks[lot.block], r = lot.rect, br = block.rect, e = SIDEWALK + 0.02;
+      let r = lot.rect;
+      if (stations.some((c) => hits(r, c))) { const f = this.fit(r); if (!f) return; r = f; }
+      const block = plan.blocks[lot.block], br = block.rect, e = SIDEWALK + 0.02;
       const cx = (r.x0 + r.x1) / 2;
       this.wide = cx < -250 ? 'W' : cx < 310 ? 'C' : 'E';
       const d = lot.district;
