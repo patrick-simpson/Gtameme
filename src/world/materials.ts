@@ -30,7 +30,7 @@ import type { Textures } from './textures';
 import { smooth } from '../core/util';
 import { loadKtx } from '../core/ktx';
 import { FACADE } from './textures';
-import { URB, loadUrbanDetail, urbanHook, type UrbOpts } from './urbanDetail';
+import { URB, loadUrbanDetail, urbanHook, urbanLowHook, type UrbOpts } from './urbanDetail';
 
 /** Either kind of city material. Standard on medium and high, Lambert on low. */
 export type Surface = THREE.MeshStandardMaterial | THREE.MeshLambertMaterial;
@@ -205,19 +205,32 @@ export class CityMaterials {
     // Unit 8: the roads a shade nearer real asphalt (they were mixed sun-faded and pale), with the Blender aggregate
     // sheet over them in world space (urbanDetail.ts); sidewalks, cobbles and the four facade sheets take it too.
     this.urb = this.pbr && new URLSearchParams(location.search).get('urb') !== '0';
-    // Phones (and ?pbr=0) keep the SpeedScan tower's old mirror panes too: the rooms are a ray per pane pixel.
-    if (!this.urb) URB.on.value = 0;
-    const hi = quality.name === 'high';
-    const roadUrb: UrbOpts | undefined = this.urb ? { fine: 0.6, macro: 0.55, relief: 0.7, slab: 0.09, hi } : undefined;
-    for (const road of [this.street, this.avenue, this.asphalt]) this.soaks(road, 0.5, 0.3, this.urb ? 0.68 : 0.84, true, roadUrb);
-    this.soaks(this.sidewalk, 0.42, 0.27, this.urb ? 0.86 : 1); this.soaks(this.cobble, 0.36, 0.3); this.soaks(this.wood, 0.5, 0.25);
+    const hi = quality.name === 'high', qs = new URLSearchParams(location.search), sw = (k: string): boolean => qs.get(k) !== '0';
+    // Fixes U3: phones (and ?pbr=0) get a light version (urbanLowHook): worn roads and stained slabs from one fetch of a
+    // small sheet, and a cheap room behind each painted pane, the SpeedScan tower's too. `?urb=0` for the before picture.
+    const low = !this.pbr && sw('urb');
+    URB.lite = low;
+    if (!this.urb && !low) URB.on.value = 0;
+    const roadUrb: UrbOpts | undefined = (this.urb || low) && sw('urbroad') ? { fine: 0.6, macro: low ? 0.6 : 0.55, relief: 0.7, slab: 0.09, hi } : undefined;
+    for (const road of [this.street, this.avenue, this.asphalt]) this.soaks(road, 0.5, 0.3, this.urb ? 0.68 : low ? 0.72 : this.pbr ? 0.84 : 1, true, roadUrb);
+    this.soaks(this.sidewalk, 0.42, 0.27, this.urb ? 0.86 : low ? 0.92 : 1); this.soaks(this.cobble, 0.36, 0.3); this.soaks(this.wood, 0.5, 0.25);
     this.soaks(this.marks, 0.36, 0.12); this.soaks(this.decal, 0.45, 0.2); this.soaks(this.ramp, 0.5, 0.15);
+    if (low) {
+      loadUrbanDetail(true);
+      if (sw('urbwalk')) this.sidewalk.onBeforeCompile = (sh) => urbanLowHook(sh, 'walk', { macro: 0.3, slab: 1.5 });
+      if (sw('urbroom')) this.facade.forEach((m, i) => {
+        const o: UrbOpts = { cell: [FACADE[i].bay, FACADE[i].floorH] };
+        m.onBeforeCompile = (sh) => urbanLowHook(sh, 'wall', o);
+      });
+    }
     if (this.urb) {
       loadUrbanDetail();
       // One closure text per kind: programs are shared by the hook's text, and every number is a uniform.
       const walk = (m: Surface, o: UrbOpts): void => { m.onBeforeCompile = (sh) => urbanHook(sh, 'walk', o); };
-      walk(this.sidewalk, { fine: 0.4, macro: 0.36, relief: 0.4, slab: 1.5, hi });
-      walk(this.cobble, { fine: 0.3, macro: 0.3, relief: 0.3, hi });
+      if (sw('urbwalk')) {
+        walk(this.sidewalk, { fine: 0.4, macro: 0.36, relief: 0.4, slab: 1.5, hi });
+        walk(this.cobble, { fine: 0.3, macro: 0.3, relief: 0.3, hi });
+      }
       // Curtain walls stay half mirror (coated glass); brick, plaster and the sheds' glass are plain dielectric panes.
       const metal = [0.7, 0.06, 0.06, 0.2], rooms = new URLSearchParams(location.search).get('urbroom') !== '0';
       // Plain walls (the flat paint: cornices, piers, the plain sides) and the ground-floor kit weather the same way,
@@ -228,7 +241,7 @@ export class CityMaterials {
         plain(this.flat, { cell: [0, 0], glassMetal: -1, hi });
         plain(this.kit, { cell: [0, 0], glassMetal: -1, hi });
       }
-      this.facade.forEach((m, i) => {
+      if (sw('urbwall')) this.facade.forEach((m, i) => {
         const o: UrbOpts = { cell: rooms ? [FACADE[i].bay, FACADE[i].floorH] : [0, 0], glassMetal: metal[i], hi };
         m.onBeforeCompile = (sh) => urbanHook(sh, 'wall', o);
       });
@@ -261,6 +274,7 @@ export class CityMaterials {
     // The low preset's ground has no roughness to turn down: it only goes darker, which is most of what reads as wet.
     const wet = this.wetU, town = this.townU, townK = this.townK;
     if (s instanceof THREE.MeshLambertMaterial && look.atmo) {
+      s.color.setScalar(tone);
       this.soakLow.push([s, darken * 1.15, s.color.r]);
       if (!puddles) return;
       // Low's roads (shine lane, Dec 6): matte Lambert with no roughness sheet, so the water is drawn here. A film over
@@ -282,6 +296,7 @@ export class CityMaterials {
             outgoingLight = outgoingLight * ( 1.0 - 0.35 * puddle ) * ( 1.0 - a ) + tr * a;
           }
           #include <opaque_fragment>`);
+        if (urb) urbanLowHook(sh, 'road', urb);
       };
       return;
     }

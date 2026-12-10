@@ -130,7 +130,7 @@ function stinkLines(): THREE.Mesh {
 function towerMaterial(level: number): THREE.MeshStandardMaterial {
   const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.82, metalness: 0.05 });
   m.onBeforeCompile = (sh) => {
-    sh.uniforms.uNight = U.uNight; sh.uniforms.uUrbRoom = URB.room; sh.uniforms.uUrbOn = URB.on;
+    sh.uniforms.uNight = U.uNight; sh.uniforms.uUrbRoom = URB.room; sh.uniforms.uUrbOn = URB.on; sh.uniforms.uUrbDbg = URB.dbg;
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vSsP;\nvarying vec3 vSsN;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvSsP = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvSsN = normalize(mat3(modelMatrix) * objectNormal);');
@@ -139,6 +139,7 @@ function towerMaterial(level: number): THREE.MeshStandardMaterial {
         uniform float uNight;
         uniform float uUrbRoom;
         uniform float uUrbOn;
+        uniform vec4 uUrbDbg;
         varying vec3 vSsP;
         varying vec3 vSsN;
         ${URB_FUNCS}
@@ -178,11 +179,15 @@ function towerMaterial(level: number): THREE.MeshStandardMaterial {
           vec3 warm = mix(vec3(1.0, 0.76, 0.46), vec3(0.72, 0.86, 1.0), step(0.72, ssHash(ssCell.yy + vec2(9.0, 2.0))));
           vec3 room = vec3(1.0);
           float ssPane = ssWin * (1.0 - ssMull) * step(abs(vSsN.y), 0.5);
-          if (ssPane * uUrbOn > 0.5) {
+          if (ssPane * uUrbOn * uUrbDbg.y > 0.5) {
             vec3 N = normalize(vec3(vSsN.x, 0.0, vSsN.z)), T = normalize(cross(vec3(0.0, 1.0, 0.0), N)), V = normalize(vSsP - cameraPosition);
             vec2 c = vec2(dot(vSsP, T) / 3.0, vSsP.y / 3.8);
-            room = urbInterior(fract(c), floor(c), vec3(dot(V, T) / 3.0, V.y / 3.8, max(1e-3, - dot(V, N)) / 3.3));
-            float fr = 0.04 + 0.96 * pow(1.0 - saturate(- dot(V, N)), 5.0);
+            float vn = - dot(V, N);
+            // Past ~150 m a room is a few pixels: its average tone, without the ray (U3).
+            room = length(vSsP - cameraPosition) > 150.0 ? vec3(0.36, 0.34, 0.31) * (0.55 + 0.7 * urbHash(floor(c)))
+              : ${URB.lite ? 'urbRoomLite' : 'urbInterior'}(fract(c), floor(c), vec3(dot(V, T) / 3.0, V.y / 3.8, max(${URB.lite ? '0.05' : '1e-3'}, vn) / 3.3));
+            float fr = 1.0 - saturate(vn), fr2 = fr * fr;
+            fr = 0.04 + 0.96 * fr2 * fr2 * fr;
             totalEmissiveRadiance += room * uUrbRoom * (1.0 - fr);
             room *= 1.4;
           }
@@ -191,7 +196,7 @@ function towerMaterial(level: number): THREE.MeshStandardMaterial {
           totalEmissiveRadiance += ssLamp * diffuseColor.rgb * mix(0.25, 2.6, uNight);
         }`);
   };
-  m.customProgramCacheKey = () => 'speedscan' + level;
+  m.customProgramCacheKey = () => 'speedscan' + level + (URB.lite ? 'lite' : '');
   return m;
 }
 

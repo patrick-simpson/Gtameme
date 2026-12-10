@@ -88,6 +88,36 @@ pause card shows it already).
    out of the sight line (in progress with M3).
 5. **A reset button** ("Start over" on the pause card, and hold Backspace) (in
    progress with M3).
+### Fixes, U3: street detail faster, and on phones: Dec 10, ET
+
+Builder Opus. Owner items 4 and 5. Files: `src/world/urbanDetail.ts`, `src/world/materials.ts`, `src/world/speedscanHQ.ts`.
+Phones (low, Lambert): a light version of unit 8 (`urbanLowHook`). One fetch a ground pixel of a 256^2 sheet baked at
+load from the same `textures/detail.webp` (no new file; ~3 ms CPU once): R macro tone, G tar-sealed cracks and patch seams,
+B repair patches, A stains, over 20 m. Roads tone 1 -> 0.72 (darker, worn) with patches and cracks; sidewalks 0.92 with a
+tone per slab and stains. Facade windows (glass found by its painted colour, blue over red and dark, as textures.ts
+`isGlass`) become a cheap room (`urbRoomLite`: back wall at a fixed depth in parallax, floor/ceiling/side wall where the
+ray leaves it, blind or curtains), lit rooms at night; the SpeedScan tower's panes use the same lite room on phones
+(cache key `speedscan2lite`). Medium/high: the full look unchanged in kind. Draw calls unchanged.
+Speed (high): profiled with GPU timer queries (EXT_disjoint_timer_query_webgl2, `scratch/town15/gpu.mjs`, interleaved
+boots, three downtown views, median of 40 frames each; far steadier than rafprobe, spread ~0.03 ms). urb=0 15.88 ms,
+on 16.57 (+0.69). Compiled out one part at a time (`?urbx=room|streak|patch,crack,fine,walk|macro,glass`, probe only):
+rooms ~0.17, rain streaks ~0.10, ground extras (aggregate, patches, cracks, slabs) ~0.24, the rest (macro fetches, glass)
+~0.18; everything out = urb=0 (15.89). Uniform-branch early-outs measured nothing (the compiler on ANGLE/D3D11 runs both
+sides), so distance branches do not save time here; only less code does. Done: sine-free hashes (one vec4 hash a cell),
+patch edges only in patched blocks, fresnel without pow, no extra varyings (world position from vViewPosition, normal
+from vNormal), streaks only inside 140 m, tower rooms past 150 m a flat tone. Result at high: NOT won back (still ~+0.65
+ms GPU; rafprobe interleaved 3 rounds: urb=0 22.07/22.90 ms stand/move [spread 0.1-0.2], on 22.73/23.83).
+Low (rafprobe 1920x1080, 3 rounds): urb=0 9.20/11.07 ms [9.1-9.3 / 10.8-11.3], on 9.67/11.77 [9.4-9.8 / 11.5-12.1]:
++0.5/+0.7 ms, over the 0.3 target and inside the run's noise band only partly. A/B switches: `?urb=0` (now phones too),
+`?urbroad=0`, `?urbwalk=0`, `?urbwall=0` (new), `?urbroom=0`, `?urbflat=0`; `window.__urb.dbg` live switches.
+Tests: fire/*.mjs --noshots, fx/effects, net/weapons, touch/overlap (see report); boots errors [] at high, q=low, mainland
+medium, --mobile; tsc clean. Pictures scratch/town15/: before_*/after_* (summer high; summer_low_phone), cmp_high_*.png,
+cmp_phone_*.png side by side; scratch/town15/shots.mjs (adds tower, towernight views).
+Owed: the high cost (cut by code size: a cheaper room for medium/high, a single fetch for wall macro+streak, dropping
+the `flat` weathering on medium); the phone cost (+0.5 ms; try roads only, or rooms only on facades within 60 m); the
+right-hand civic/Blender building downtown keeps flat panes (U4); the `urbx` probe defines and `uUrbDbg` switches can go
+once the cost work is finished.
+
 ### Fixes, U2: a lighter fire engine: Dec 10, ET
 
 Builder Opus (`tools/blender/cars.py`, kind `engine` only; other kinds not re-exported, their output unchanged).
