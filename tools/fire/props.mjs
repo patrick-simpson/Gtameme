@@ -20,7 +20,8 @@ import { boot, ROOT } from '../pw.mjs';
 
 const SHOTS = !process.argv.includes('--noshots');
 const Q = (process.argv.find((a) => a.startsWith('--q=')) || '').slice(4);
-const OUT = path.join(ROOT, 'scratch', 'fire3');
+// --out=fire4 puts the pictures in scratch/fire4 instead (unit 2b's before/after pairs).
+const OUT = path.join(ROOT, 'scratch', (process.argv.find((a) => a.startsWith('--out=')) || '--out=fire3').slice(6));
 if (SHOTS) mkdirSync(OUT, { recursive: true });
 let failed = 0;
 const check = (ok, what, detail = '') => { console.log(`${ok ? 'PASS' : 'FAIL'}  ${what}${detail ? '  [' + detail + ']' : ''}`); if (!ok) failed++; };
@@ -286,9 +287,25 @@ try {
     }, sc);
     const C = await ev(() => window.__C);
     await look.call(null, 'flipbook_close.png', 9, 1.8, 0, C);
+    // Night: the fires' own flickering light on the road and the cars (unit 2b), two moments apart.
+    await ev(() => { const G = window.__game; G.game.sky.ask(22, 'clear', true); for (let k = 0; k < 3; k++) G.step(30); });
+    await look.call(null, 'night_a.png', 9, 1.8, 0, C);
+    await t.step(7);
+    await look.call(null, 'night_b.png', 9, 1.8, 0, C);
+    // Put out and taken away: the scorch marks left on the road, by day.
+    const sc2 = await ev(() => {
+      const G = window.__game, g = G.game;
+      window.__clear();
+      for (const v of [...g.vehicles.list]) if (v.wreck) g.vehicles.remove(v);
+      g.sky.ask(15, 'clear', true);
+      for (let k = 0; k < 6; k++) G.step(30);
+      return g.fx.scorches;
+    });
+    check(sc2 >= 2, 'burnt cars and props leave scorch marks on the ground', 'laid ' + sc2);
+    await look.call(null, 'scorch.png', 6, 3.2, 0, C);
     await ev(() => window.__game.view());
   }
-  check(await ev(() => window.__game.game.fx.flipbook), 'the Blender flame flipbook (textures/flames.webp) is loaded into the atlas');
+  check(await ev(() => window.__game.game.fx.flipbook), 'the Blender fire sheet (textures/fire.webp) is loaded');
   check(t.errors.length === 0, 'no page errors', t.errors.slice(0, 3).join(' | '));
 } finally {
   await t.close();

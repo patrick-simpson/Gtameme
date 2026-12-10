@@ -88,6 +88,18 @@ pause card shows it already).
    out of the sight line (in progress with M3).
 5. **A reset button** ("Start over" on the pause card, and hold Backspace) (in
    progress with M3).
+### Fire part two, unit 2b: photographic fire (sim flames, sim smoke, firelight, scorch): pushed Dec 9, night ET
+
+Builder Opus. `tools/blender/flames.py` rewritten (GPU OptiX, window visible; `-- --only flame|smoke|jet`, `--pack-only`):
+flame 16 frames (128-voxel, 128 spp, blackbody), smoke 16 frames (alpha, sunlit), battery jet 8 frames. Sheet
+`public/textures/fire.webp` 2048x1280 (148 KB), `fire_low.webp` 1024x640 (50 KB) for q=low; `flames.webp` removed.
+`src/fx/particles.ts`: own sheet texture, two-frame blending, blackbody ramp, night scale uFireK, rendered smoke for
+fire/explosion/oil smoke, 2 fixed PointLights (none on low) + ground glow, `fx.emitters.scorch(x,z,r)` (16 instanced
+decals, +1 draw call), battery jets as streaked sprites. `src/sim/fire.ts` lays scorch marks. props/ignite/spread ALL PASS.
+Owed: flames are still camera-facing cards (16-frame loop visible close up, no wrapping round the body); smoke is
+puffs, not a dense column; Bolt at night shows blue streaks across the body; only 2 fires get a real light; scorch
+has no fade and is host-only; one flame variant only. Blender did not quit after packing (closed by hand).
+
 ### Fire part two, unit 2: props burn, flames from a Blender fire sim: pushed Dec 9, night ET
 
 Builder Opus. `src/sim/fire.ts` (prop fires, `igniteAt(x, z, radius, {cars, grass})` for the weapons units),

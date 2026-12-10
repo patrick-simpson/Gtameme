@@ -14,10 +14,16 @@
 // smoke thins from its edges and holes instead of ghosting out evenly), and a
 // soft fade against scene depth where the post pipeline has a depth texture.
 //
-// Flames (Dec 9, fire part two): the atlas's lower half is a flipbook of a real fire, simulated and rendered in Blender
-// (tools/blender/flames.py -> public/textures/flames.webp, eight 128 px frames). Once it has loaded, every fire's tongues
-// are upright frames of it, each starting on a random frame and playing through its short life, tinted orange for
-// petrol and white-blue for a battery; until then (or if the file is missing) they are the painted puffs as before.
+// Fire (Dec 9, fire part two, units 2 and 2b "photographic"): real fluid sims, simulated in Mantaflow and rendered in
+// Cycles (tools/blender/flames.py), packed into one flipbook sheet, public/textures/fire.webp (2048 x 1280, 256 px cells;
+// fire_low.webp at half size on q=low): 16 frames of flame, 16 of a rolling smoke puff (rendered with alpha, lit from
+// above), 8 of a battery cell's sideways jet. A flipbook particle cross-fades between its two nearest frames. Until the
+// sheet has loaded (or if it is missing) everything is the painted puffs as before. Flames take a blackbody ramp from
+// their brightness (deep red at the tips, yellow-white in the core); smoke takes its own rendered shading.
+// Each fire near the camera also lights the street: a small fixed pool of PointLights (FIRE_LIGHTS, never added or
+// removed after start-up, so no shader ever recompiles; a spare one sits at intensity 0), flickering, given to the
+// nearest, biggest fires; and a flat glow on the ground under every fire. Scorch decals (one instanced draw) are left
+// where cars, props and grass burnt and where things blew up.
 //
 // The depth texture read is last frame's: the scene target is multisampled,
 // so while this frame is being drawn the texture still holds the previous
@@ -36,11 +42,16 @@ import { assets } from '../core/assets';
 
 // ── Atlas ────────────────────────────────────────────────────────────────────
 
-const CELL = 128, COLS = 4, ROWS = 4;
-const C_DOT = 4, C_CHIP = 5, C_RING = 6, C_SPARK = 7;
-/** The flame flipbook: FLAME_N frames from cell C_FLAME on (rows 2 and 3), from FLAME_FILE. */
-const C_FLAME = 8, FLAME_N = 8;
-const FLAME_FILE = 'textures/flames.webp';
+const CELL = 128, COLS = 4, ROWS = 2;
+const C_DOT = 4, C_CHIP = 5, C_RING = 6, C_SPARK = 7, C_PAINTED = 8;
+/** The Blender fire sheet: cells from C_SHEET on, SH_COLS x SH_ROWS of them; flame, smoke and jet runs in it. */
+const C_SHEET = 16, SH_COLS = 8, SH_ROWS = 5;
+const FL_0 = C_SHEET, FL_N = 16, SM_0 = C_SHEET + 16, SM_N = 16, JET_0 = C_SHEET + 32, JET_N = 8;
+const SHEET_FILE = 'textures/fire.webp', SHEET_FILE_LOW = 'textures/fire_low.webp';
+/** Point lights kept for the fires nearest the camera (high and medium; none on q=low). */
+const FIRE_LIGHTS = 2;
+/** Scorch decals kept on the ground at once (a ring: the oldest goes). */
+const SCORCHES = 16;
 
 const sstep = (a: number, b: number, v: number): number => { const t = clamp01((v - a) / (b - a)); return t * t * (3 - 2 * t); };
 const fbm = (x: number, y: number): number => (noise2(x, y) + 0.5 * noise2(x * 2.03 + 7.1, y * 2.03 + 3.7) + 0.25 * noise2(x * 4.1 + 1.3, y * 4.1 + 9.2)) / 1.75;
@@ -57,7 +68,7 @@ function paintAtlas(): THREE.CanvasTexture {
   // Chip outline: an uneven pentagon, as radius per corner.
   const chipR = [0.78, 0.5, 0.86, 0.58, 0.7];
 
-  for (let cell = 0; cell < C_FLAME; cell++) {
+  for (let cell = 0; cell < C_PAINTED; cell++) {
     const ox = (cell % COLS) * CELL, oy = Math.floor(cell / COLS) * CELL;
     // Puffs: a handful of overlapping lobes, broken up by noise.
     const bx: number[] = [], by: number[] = [], br: number[] = [];
@@ -109,15 +120,47 @@ function paintAtlas(): THREE.CanvasTexture {
   return tex;
 }
 
+/** Stands in for the fire sheet until it loads (nothing samples it before then that is shown). */
+const BLANK = new THREE.DataTexture(new Uint8Array(4), 1, 1);
+BLANK.needsUpdate = true;
+
+/** The scorch left where something burnt: soot, black at the heart, brown and ragged toward the edge (alpha). */
+function paintScorch(): THREE.CanvasTexture {
+  const N = 256, cv = document.createElement('canvas');
+  cv.width = cv.height = N;
+  const ctx = cv.getContext('2d')!, img = ctx.createImageData(N, N), d = img.data;
+  for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+    const x = (i + 0.5) / N * 2 - 1, y = (j + 0.5) / N * 2 - 1, rc = Math.hypot(x, y);
+    const n = fbm(x * 2.6 + 3.1, y * 2.6 + 8.4), m = fbm(x * 9 + 11.7, y * 9 + 2.2), h = fbm(x * 22 + 5.5, y * 22 + 1.9);
+    // A ragged rim: the burn reaches farther where the fuel ran. Soot thick at the heart, broken and patchy outward.
+    const edge = 0.6 + 0.4 * n;
+    const core = 1 - sstep(0.0, edge * 0.8, rc);
+    const body = 1 - sstep(edge * 0.45, edge, rc);
+    const a = clamp01(body * (0.3 + 0.55 * sstep(0.25, 0.75, m) + 0.2 * h) + 0.25 * core) * 0.85;
+    // Black at the heart, a brown char toward the rim, grey ash flecks.
+    const soot = clamp01(core * 1.3 + 0.3 * m), ash = h > 0.68 && rc < edge * 0.7 ? 0.6 : 0;
+    const r = 0.2 * (1 - soot) + 0.035 + ash * 0.2, g = 0.15 * (1 - soot) + 0.03 + ash * 0.19, b = 0.1 * (1 - soot) + 0.026 + ash * 0.18;
+    const p = (j * N + i) * 4;
+    d[p] = Math.round(clamp01(r) * 255); d[p + 1] = Math.round(clamp01(g) * 255); d[p + 2] = Math.round(clamp01(b) * 255);
+    d[p + 3] = Math.round(clamp01(a * (1 - sstep(0.9, 1, rc))) * 255);
+  }
+  ctx.putImageData(img, 0, 0);
+  const tex = new THREE.CanvasTexture(cv);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
 // ── Shaders ──────────────────────────────────────────────────────────────────
 
 const VS = /* glsl */ `
 attribute vec4 aPos;   // xyz, size (m)
 attribute vec4 aCol;   // rgb (linear albedo, or emitted light in the additive pool), alpha
 attribute vec4 aVel;   // xyz: streak vector in world meters (zero for a round sprite); w: rotation
-attribute vec4 aMisc;  // atlas cell, heat, erosion, lies flat (1) or faces the camera (0)
+attribute vec4 aMisc;  // cell (a flipbook: frame + 64 * next frame + blend), heat, erosion, lies flat (1) or faces the camera (0)
 uniform float uMaxSize;
 varying vec2 vUv;
+varying vec4 vSh;      // the two sheet frames' uvs
+varying vec2 vFb;      // from the sheet (1) or the painted atlas (0), blend toward the second frame
 varying vec2 vOff;
 varying vec4 vCol;
 varying vec4 vP;       // heat, erosion, view distance, soft-fade depth (0 = none)
@@ -152,8 +195,16 @@ void main() {
     }
     soft = size * 0.45;
   }
-  float cell = floor(aMisc.x + 0.5);
+  float cB = floor(aMisc.x / 64.0), rest = aMisc.x - cB * 64.0;
+  float cell = floor(rest + 0.001);
+  float fb = step(${C_SHEET}.0 - 0.5, cell);
   vUv = (vec2(mod(cell, ${COLS}.0), floor(cell / ${COLS}.0)) + uv) / vec2(${COLS}.0, ${ROWS}.0);
+  // The sheet is stored upright (its top row first): v runs down it.
+  vec2 uf = vec2(uv.x, 1.0 - uv.y);
+  float sA = max(cell - ${C_SHEET}.0, 0.0), sB = cB > 0.5 ? cB - ${C_SHEET}.0 : sA;
+  vSh = vec4((vec2(mod(sA, ${SH_COLS}.0), floor(sA / ${SH_COLS}.0)) + uf) / vec2(${SH_COLS}.0, ${SH_ROWS}.0),
+             (vec2(mod(sB, ${SH_COLS}.0), floor(sB / ${SH_COLS}.0)) + uf) / vec2(${SH_COLS}.0, ${SH_ROWS}.0));
+  vFb = vec2(fb, clamp((rest - cell) / 0.98, 0.0, 1.0));
   vCol = aCol;
   vP = vec4(aMisc.y, aMisc.z, -mv.z, soft);
   gl_Position = projectionMatrix * mv;
@@ -161,6 +212,8 @@ void main() {
 
 const FS = /* glsl */ `
 uniform sampler2D map;
+uniform sampler2D sheet;
+uniform float uFireK;
 uniform vec3 fogColor;
 uniform float fogDensity;
 uniform vec3 uSun;
@@ -174,12 +227,17 @@ uniform vec2 uNearFar;
 uniform float uSoft;
 #endif
 varying vec2 vUv;
+varying vec4 vSh;
+varying vec2 vFb;
 varying vec2 vOff;
 varying vec4 vCol;
 varying vec4 vP;
 varying float vNear;
 void main() {
   vec4 t = texture2D(map, vUv);
+  // Sampled outside any branch (mipmap derivatives), then chosen.
+  vec4 tS = mix(texture2D(sheet, vSh.xy), texture2D(sheet, vSh.zw), vFb.y);
+  t = mix(t, tS, vFb.x);
   // Erosion: the thin parts of the puff go first.
   float a = clamp((t.g - vP.y) / max(1.0 - vP.y, 0.05), 0.0, 1.0) * vCol.a * vNear;
   #ifdef SOFT
@@ -192,15 +250,22 @@ void main() {
   if (a < 0.004) discard;
   float fogF = 1.0 - exp(-fogDensity * fogDensity * vP.z * vP.z);
   #ifdef ADD
-  vec3 col = vCol.rgb * (0.55 + 0.45 * t.r) * (1.0 - fogF);
+  vec3 col = vCol.rgb * (0.55 + 0.45 * t.r);
+  // A rendered flame: a blackbody ramp on its own brightness, deep red where it is thin, yellow-white in the core; its
+  // thin edges carry little light, so many overlapping tongues do not fog into a glowing haze.
+  float b = t.r;
+  vec3 bb = mix(vec3(0.55, 0.16, 0.05), vec3(1.0, 0.92, 0.8), smoothstep(0.05, 0.65, b)) + vec3(0.2, 0.4, 0.6) * smoothstep(0.6, 1.0, b);
+  col = mix(col, vCol.rgb * bb * (0.04 + 1.7 * b * sqrt(b)) * uFireK, vFb.x) * (1.0 - fogF);
+  a *= mix(1.0, t.g, vFb.x);
   #else
   // A sprite is a flat card; pretend it is a ball so the key light has a side to fall on.
   vec3 n = normalize(vec3(vOff * 0.55, 1.0));
   float wrap = clamp(dot(n, uLightV) * 0.5 + 0.5, 0.0, 1.0);
   vec3 light = uSun * wrap + mix(uGnd, uSky, n.y * 0.5 + 0.5);
-  vec3 col = vCol.rgb * light * (0.72 + 0.36 * t.r);
+  // A rendered smoke puff brings its own shading (lit from above, its belly in shadow).
+  vec3 col = vCol.rgb * light * mix(0.72 + 0.36 * t.r, 0.3 + 1.0 * t.r, vFb.x);
   // Heat: a fireball is smoke that is still glowing.
-  col += mix(vec3(1.0, 0.16, 0.015), vec3(1.0, 0.62, 0.22), clamp(vP.x * 0.8 - 0.2, 0.0, 1.0)) * vP.x * 7.0 * (0.12 + 1.5 * t.r * t.r) * t.g;
+  col += mix(vec3(1.0, 0.16, 0.015), vec3(1.0, 0.62, 0.22), clamp(vP.x * 0.8 - 0.2, 0.0, 1.0)) * vP.x * 7.0 * (0.12 + 1.5 * t.r * t.r) * t.g * (1.0 - 0.7 * vFb.x);
   col = mix(col, fogColor, fogF);
   #endif
   gl_FragColor = vec4(col, a);
@@ -241,8 +306,10 @@ class Pool {
   readonly streak: Float32Array;
   readonly flat: Float32Array;
   readonly erode: Float32Array;
-  /** Flipbook frames played over the particle's life (0: a still cell). Its cell is then the frame it starts on. */
+  /** Flipbook frames played over the particle's life (0: a still cell). Its cell is then the frame it starts on, in the
+   *  run of seqN frames from cell seq. */
   readonly anim: Float32Array;
+  readonly seq: Float32Array; readonly seqN: Float32Array;
 
   readonly aPos: THREE.InstancedBufferAttribute;
   readonly aCol: THREE.InstancedBufferAttribute;
@@ -257,7 +324,7 @@ class Pool {
     this.age = f(); this.life = f(); this.s0 = f(); this.s1 = f(); this.rot = f(); this.rotV = f();
     this.r = f(); this.g = f(); this.b = f(); this.a = f();
     this.drag = f(); this.grav = f(); this.wind = f(); this.floor = f(); this.bounce = new Int8Array(cap);
-    this.cell = f(); this.heat = f(); this.heatT = f(); this.fin = f(); this.fadeK = f(); this.streak = f(); this.flat = f(); this.erode = f(); this.anim = f();
+    this.cell = f(); this.heat = f(); this.heatT = f(); this.fin = f(); this.fadeK = f(); this.streak = f(); this.flat = f(); this.erode = f(); this.anim = f(); this.seq = f(); this.seqN = f();
 
     const quad = new THREE.PlaneGeometry(1, 1);
     this.geo.index = quad.index;
@@ -296,7 +363,7 @@ class Pool {
   /** Integrate, retire, and pack the living into the instance buffers, oldest first so newer smoke draws over older. */
   step(dt: number, wx: number, wz: number): void {
     if (this.live === 0) { if (this.mesh.visible) { this.mesh.visible = false; this.geo.instanceCount = 0; } return; }
-    const { px, py, pz, vx, vy, vz, age, life, s0, s1, rot, rotV, r, g, b, a, drag, grav, wind, floor, bounce, cell, heat, heatT, fin, fadeK, streak, flat, erode, anim, cap } = this;
+    const { px, py, pz, vx, vy, vz, age, life, s0, s1, rot, rotV, r, g, b, a, drag, grav, wind, floor, bounce, cell, heat, heatT, fin, fadeK, streak, flat, erode, anim, seq, seqN, cap } = this;
     const oP = this.aPos.array as Float32Array, oC = this.aCol.array as Float32Array, oV = this.aVel.array as Float32Array, oM = this.aMisc.array as Float32Array;
     let n = 0, i = this.head;
     for (let k = 0; k < cap; k++, i = i + 1 === cap ? 0 : i + 1) {
@@ -329,7 +396,12 @@ class Pool {
       oC[o] = r[i]; oC[o + 1] = g[i]; oC[o + 2] = b[i]; oC[o + 3] = al;
       oV[o] = x * st; oV[o + 1] = y * st; oV[o + 2] = z * st; oV[o + 3] = ro;
       const fn = anim[i];
-      oM[o] = fn > 0 ? C_FLAME + ((cell[i] - C_FLAME + Math.floor(t * fn)) % fn) : cell[i]; oM[o + 1] = heat[i] * hk * hk; oM[o + 2] = t * erode[i]; oM[o + 3] = flat[i];
+      if (fn > 0) {
+        // Two frames and the blend between them: frame + 64 * next + blend (the shader takes it apart).
+        const q0 = seq[i], qn = seqN[i], p = cell[i] - q0 + t * fn, k = Math.floor(p);
+        oM[o] = q0 + (k % qn) + 64 * (q0 + ((k + 1) % qn)) + (p - k) * 0.98;
+      } else oM[o] = cell[i];
+      oM[o + 1] = heat[i] * hk * hk; oM[o + 2] = t * erode[i]; oM[o + 3] = flat[i];
       n++;
     }
     this.geo.instanceCount = n;
@@ -352,7 +424,7 @@ interface Geyser { x: number; y: number; z: number; t: number; acc: number }
  * sideways from under the floor with a cold flash. fire() resets it to 0.
  */
 export interface FireHandle { x: number; y: number; z: number; scale: number; active: boolean; battery: number; stop(): void }
-interface FireSlot extends FireHandle { acc: number; jet: number }
+interface FireSlot extends FireHandle { acc: number; jet: number; glow: number }
 export interface P3 { x: number; y: number; z: number }
 
 const rnd = Math.random;
@@ -367,8 +439,21 @@ export class Fx {
   private readonly cars = new WeakMap<Vehicle, CarFx>();
   private readonly geysers: Geyser[] = [];
   private readonly fires: FireSlot[] = [];
-  /** The flame flipbook has loaded into the atlas. */
+  /** The fire sheet has loaded. */
   private flames = false;
+  /** The fires' lights (none on q=low), the fire each is given to, and how bright it is now (eased). */
+  private readonly lamps: THREE.PointLight[] = [];
+  private readonly lampFire: (FireSlot | null)[] = [];
+  private readonly lampI: number[] = [];
+  private readonly pick: FireSlot[] = [];
+  /** Scorch decals: one instanced draw, a ring of SCORCHES. */
+  private scorchMesh: THREE.InstancedMesh | null = null;
+  private scorchNext = 0;
+  private scorchLaid = 0;
+  private readonly tmpM = new THREE.Matrix4();
+  private readonly tmpQ = new THREE.Quaternion();
+  private readonly tmpV = new THREE.Vector3();
+  private readonly tmpS = new THREE.Vector3();
   private readonly tmpC = new THREE.Color();
   private readonly low: boolean;
   /** 0..1 share of the full emission rates this quality tier can afford. */
@@ -397,12 +482,15 @@ export class Fx {
     bulletImpact: (x: number, y: number, z: number, nx: number, ny: number, nz: number): void => this.bulletImpact(x, y, z, nx, ny, nz),
     explosion: (x: number, y: number, z: number, scale = 1): void => this.explosion(x, y, z, scale),
     fire: (x: number, y: number, z: number, scale = 1): FireHandle => this.fire(x, y, z, scale),
+    /** A scorch mark r meters across on the ground at (x, z): soot where something burnt (sim/fire.ts) or blew up. */
+    scorch: (x: number, z: number, r: number): void => this.scorch(x, z, r),
     /** One thick puff of black oil smoke from an engine that is cooking (sim/fire.ts overheating), carried at (vx, vz). */
     oilSmoke: (x: number, y: number, z: number, vx: number, vz: number): void => {
       const tone = 0.03 + rnd() * 0.04;
       const i = this.A.add(x + sym() * 0.3, y, z + sym() * 0.3, vx + sym() * 0.4, 1.4 + rnd() * 1.2, vz + sym() * 0.4,
         2.4 + rnd() * 1.6, 0.5, 2.6 + rnd() * 1.4, tone, tone, tone * 1.05, 0.7);
       this.A.drag[i] = 1.1; this.A.grav[i] = -0.6; this.A.wind[i] = 1; this.A.erode[i] = 0.5; this.A.fin[i] = 0.1;
+      this.smoke(i);
     },
   };
 
@@ -415,11 +503,10 @@ export class Fx {
     const soft = !this.low && game.post !== null;
 
     const atlas = paintAtlas();
-    this.loadFlames(atlas);
     this.uni = {
       ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog),
-      map: { value: atlas }, tDepth: { value: null }, uRes: { value: new THREE.Vector2(1, 1) }, uNearFar: { value: new THREE.Vector2(0.4, 4000) },
-      uSoft: { value: 0 }, uSun: { value: new THREE.Color() }, uSky: { value: new THREE.Color() }, uGnd: { value: new THREE.Color() },
+      map: { value: atlas }, sheet: { value: BLANK }, tDepth: { value: null }, uRes: { value: new THREE.Vector2(1, 1) }, uNearFar: { value: new THREE.Vector2(0.4, 4000) },
+      uSoft: { value: 0 }, uFireK: { value: 1 }, uSun: { value: new THREE.Color() }, uSky: { value: new THREE.Color() }, uGnd: { value: new THREE.Color() },
       uLightV: { value: new THREE.Vector3(0, 1, 0) },
       // Sprite size over distance. 0.42 is about a third of the screen's height at this field of view; phones get less.
       uMaxSize: { value: this.low ? 0.3 : 0.42 },
@@ -457,10 +544,23 @@ export class Fx {
     };
     this.A.mesh.onBeforeRender = before;
     this.B.mesh.onBeforeRender = before;
+    this.loadSheet();
+
+    // The fires' lights: made now, before any shader is warmed (core/warmup.ts comes after), and never added or taken
+    // away again, so the light count every lit material was compiled for never changes. Unused ones sit at intensity 0.
+    if (!this.low) {
+      for (let i = 0; i < FIRE_LIGHTS; i++) {
+        const l = new THREE.PointLight(0xff7a2c, 0, 18, 2);
+        l.castShadow = false;
+        l.position.set(0, -500, 0);
+        game.scene.add(l);
+        this.lamps.push(l); this.lampFire.push(null); this.lampI.push(0);
+      }
+    }
 
     for (let i = 0; i < 6; i++) this.geysers.push({ x: 0, y: 0, z: 0, t: 0, acc: 0 });
     for (let i = 0; i < 16; i++) {
-      const f: FireSlot = { x: 0, y: 0, z: 0, scale: 1, active: false, battery: 0, acc: 0, jet: 1, stop() { this.active = false; } };
+      const f: FireSlot = { x: 0, y: 0, z: 0, scale: 1, active: false, battery: 0, acc: 0, jet: 1, glow: 0, stop() { this.active = false; } };
       this.fires.push(f);
     }
 
@@ -469,36 +569,48 @@ export class Fx {
     game.on('splash', (e) => this.splash(e.x, e.z, e.big));
   }
 
-  /** The Blender flame flipbook into the atlas's lower half (rows stored upright in the file; the atlas wants them flipped). */
-  private loadFlames(atlas: THREE.CanvasTexture): void {
+  /** The Blender fire sheet, straight to its own texture (stored upright; the shader reads v downward). */
+  private loadSheet(): void {
     if (typeof createImageBitmap !== 'function') return;
-    assets.blob(FLAME_FILE).then(async (b) => {
+    const file = this.low ? SHEET_FILE_LOW : SHEET_FILE;
+    assets.blob(file).then(async (b) => {
       if (!b || !b.type.startsWith('image/')) return;
-      const img = await createImageBitmap(b);
-      const cv = atlas.image as HTMLCanvasElement, ctx = cv.getContext('2d')!;
-      const w = CELL * COLS;
-      for (let r = 0; r < 2; r++) {
-        ctx.save();
-        ctx.translate(0, (2 + r) * CELL + CELL);
-        ctx.scale(1, -1);
-        ctx.drawImage(img, 0, (r * img.height) / 2, img.width, img.height / 2, 0, 0, w, CELL);
-        ctx.restore();
-      }
-      img.close?.();
-      atlas.needsUpdate = true;
+      const img = await createImageBitmap(b, { premultiplyAlpha: 'none', colorSpaceConversion: 'none' });
+      const tex = new THREE.Texture(img as unknown as HTMLImageElement);
+      tex.colorSpace = THREE.NoColorSpace;
+      tex.flipY = false;
+      tex.minFilter = THREE.LinearMipmapLinearFilter;
+      tex.magFilter = THREE.LinearFilter;
+      tex.generateMipmaps = true;
+      tex.anisotropy = 1;
+      tex.needsUpdate = true;
+      this.uni.sheet.value = tex;
       this.flames = true;
-    }).catch((e) => console.warn(FLAME_FILE + ' did not load; flames stay painted puffs', e));
+    }).catch((e) => console.warn(file + ' did not load; fire stays painted puffs', e));
   }
 
-  /** Has the flame flipbook loaded (tools/fire tests)? */
+  /** Has the fire sheet loaded (tools/fire tests)? */
   get flipbook(): boolean { return this.flames; }
+
+  /** Make particle i of pool P play `frames` frames of the sheet's run [q0, q0 + n) over its life, from frame `from`. */
+  private play(P: Pool, i: number, q0: number, n: number, from: number, frames: number): void {
+    P.seq[i] = q0; P.seqN[i] = n; P.cell[i] = q0 + from; P.anim[i] = frames;
+  }
 
   /** Make tongue i of pool P a flipbook flame: upright, a random first frame, a little taller than the puff it replaces. */
   private flame(P: Pool, i: number): void {
     if (!this.flames) return;
-    P.anim[i] = FLAME_N; P.cell[i] = C_FLAME + ((Math.random() * FLAME_N) | 0);
-    P.rot[i] = sym() * 0.12; P.rotV[i] = 0; P.streak[i] = 0; P.erode[i] = 0.25;
-    P.s0[i] *= 1.25; P.s1[i] = P.s0[i] * 0.7;
+    this.play(P, i, FL_0, FL_N, (Math.random() * FL_N) | 0, 9);
+    P.rot[i] = sym() * 0.1; P.rotV[i] = 0; P.streak[i] = 0; P.erode[i] = 0.2;
+    P.s0[i] *= 1.45; P.s1[i] = P.s0[i] * 0.8;
+  }
+
+  /** Make puff i of pool A a rendered smoke puff: it billows through the whole run over its life, lit side kept up. */
+  private smoke(i: number): void {
+    if (!this.flames) return;
+    const A = this.A;
+    this.play(A, i, SM_0, SM_N, (Math.random() * 3) | 0, SM_N - 4);
+    A.rot[i] = sym() * 0.25; A.rotV[i] = sym() * 0.08; A.erode[i] *= 0.45; A.s1[i] *= 1.15;
   }
 
   /** Particles alive right now, both pools. */
@@ -513,6 +625,8 @@ export class Fx {
     (this.uni.uSun.value as THREE.Color).copy(sky.sun.color).multiplyScalar(sky.sun.intensity * k);
     (this.uni.uSky.value as THREE.Color).copy(sky.hemi.color).multiplyScalar(sky.hemi.intensity * k);
     (this.uni.uGnd.value as THREE.Color).copy(sky.hemi.groundColor).multiplyScalar(sky.hemi.intensity * k);
+    // The night's longer exposure would blow a rendered flame out into a glowing haze: keep its shape readable.
+    this.uni.uFireK.value = 1 - 0.5 * this.night;
     this.windX = 0.7 + 0.35 * Math.sin(g.time * 0.13);
     this.windZ = 0.35 + 0.3 * Math.sin(g.time * 0.09 + 1.7);
 
@@ -534,6 +648,7 @@ export class Fx {
     }
     for (const gy of this.geysers) if (gy.t > 0) this.runGeyser(gy, dt);
     for (const f of this.fires) if (f.active) this.runFire(f, dt);
+    if (this.lamps.length) this.runLamps(dt);
     if (sky.weather === 'rain') this.rain(dt);
     sky.snowfall?.update(dt);
 
@@ -849,7 +964,10 @@ export class Fx {
         3.6 + rnd() * 2.6, 1.3 * k, (3.4 + rnd() * 2.2) * k, tone, tone, tone, 0.7);
       A.drag[i] = 3.2; A.grav[i] = -1.6 - rnd(); A.wind[i] = 1; A.erode[i] = 0.4; A.fadeK[i] = 1.2;
       A.heat[i] = 1.5 + rnd() * 1.1; A.heatT[i] = 0.8 + rnd() * 0.8; A.rotV[i] = sym() * 1.2;
+      this.smoke(i);
     }
+    // Soot on the road where it went off (not in the air, not on the water).
+    if (k >= 0.5 && y - floor < 1.6) this.scorch(x, z, 2.6 * Math.min(k, 2));
     // Dust kicked out along the ground.
     const nDust = Math.round(14 * this.rate);
     for (let n = 0; n < nDust; n++) {
@@ -872,7 +990,7 @@ export class Fx {
   private fire(x: number, y: number, z: number, scale = 1): FireHandle {
     let slot = this.fires[0];
     for (const f of this.fires) if (!f.active) { slot = f; break; }
-    slot.x = x; slot.y = y; slot.z = z; slot.scale = scale; slot.active = true; slot.acc = 0; slot.battery = 0; slot.jet = 1;
+    slot.x = x; slot.y = y; slot.z = z; slot.scale = scale; slot.active = true; slot.acc = 0; slot.battery = 0; slot.jet = 1; slot.glow = 0;
     return slot;
   }
 
@@ -880,7 +998,18 @@ export class Fx {
   private batteryJet(f: FireSlot): void {
     const B = this.B, k = f.scale, a = rnd() * 6.2832, ca = Math.cos(a), sa = Math.sin(a);
     const y0 = Math.max(groundAt(f.x, f.z), WATER_Y) + 0.25;
-    const n = Math.round(22 * this.rate) + 6;
+    // The rendered jet (tools/blender/flames.py): a long white-blue tongue blown out sideways from the vent, lying along
+    // the ground; a streaked sprite, so it keeps its length from any side. Fewer loose sparks of flame with it.
+    if (this.flames) {
+      for (let m = 0; m < 2; m++) {
+        const L = (1.5 + rnd() * 1.3) * k, sz = (0.95 + rnd() * 0.35) * k, hot = 0.9 + rnd() * 0.5, d0 = 0.8 + L + sz * 0.5;
+        const i = B.add(f.x + ca * d0, y0 + 0.1 + m * 0.12, f.z + sa * d0, ca, 0.05, sa, 0.55 + rnd() * 0.3, sz, sz * 1.15,
+          0.75 * hot, 1.25 * hot, 2.7 * hot, 0.95);
+        B.streak[i] = L; B.drag[i] = 0; B.grav[i] = 0; B.wind[i] = 0; B.fin[i] = 0.04; B.erode[i] = 0.3; B.rotV[i] = 0;
+        this.play(B, i, JET_0, JET_N, 0, JET_N - 1);
+      }
+    }
+    const n = Math.round((this.flames ? 9 : 22) * this.rate) + 4;
     for (let m = 0; m < n; m++) {
       const s = (6 + rnd() * 8) * k, hot = 0.9 + rnd() * 0.7, wht = rnd() < 0.4;
       const i = B.add(f.x + ca * 0.8, y0 + rnd() * 0.2, f.z + sa * 0.8, ca * s + sym() * 0.8, 0.6 + rnd() * 1.2, sa * s + sym() * 0.8,
@@ -893,11 +1022,83 @@ export class Fx {
     if (fw && dist < 120) fw.addFlash(f.x, y0 + 0.6, f.z, [0.55, 0.75, 1], 0.6 * (1 - dist / 120));
   }
 
+  /** How dark it is for a fire's light to show: 0 in full sun, about 1 by moonlight. */
+  private get night(): number { return clamp01(1.15 - this.game.sky.sun.intensity / 2.6); }
+
+  /** Give the lights to the fires nearest the camera (the bigger, the farther they reach) and flicker them. */
+  private runLamps(dt: number): void {
+    const cam = this.game.camera.position, pick = this.pick, t = this.game.time;
+    pick.length = 0;
+    const score = (f: FireSlot): number => Math.hypot(f.x - cam.x, f.z - cam.z) / (f.scale * (1 + 0.5 * f.battery));
+    for (const f of this.fires) if (f.active && score(f) < 90) pick.push(f);
+    pick.sort((a, b) => score(a) - score(b));
+    const n = Math.min(pick.length, this.lamps.length);
+    // Keep a light on the fire it already has where that fire is still wanted, so none jumps across the street.
+    for (let i = 0; i < this.lamps.length; i++) { const f = this.lampFire[i]; if (f && pick.indexOf(f) >= n) this.lampFire[i] = null; }
+    for (let k = 0; k < n; k++) {
+      const f = pick[k];
+      if (this.lampFire.includes(f)) continue;
+      const i = this.lampFire.indexOf(null);
+      if (i >= 0) { this.lampFire[i] = f; this.lampI[i] = 0; }
+    }
+    const ease = 1 - Math.exp(-dt * 6), dark = 0.35 + 0.65 * this.night;
+    for (let i = 0; i < this.lamps.length; i++) {
+      const l = this.lamps[i], f = this.lampFire[i];
+      if (!f || !f.active) { this.lampFire[i] = null; this.lampI[i] = 0; l.intensity = 0; continue; }
+      const ph = i * 7.3 + f.x * 0.11;
+      const flick = 0.72 + 0.16 * Math.sin(t * 11.3 + ph) + 0.1 * Math.sin(t * 23.7 + ph * 1.7) + 0.14 * noise2(t * 5.1, ph);
+      const want = 12 * Math.min(f.scale, 1.5) * (1 + 0.3 * f.battery) * dark;
+      this.lampI[i] += (want - this.lampI[i]) * ease;
+      l.intensity = this.lampI[i] * flick;
+      l.distance = 12 + 7 * f.scale;
+      l.position.set(f.x + 0.18 * Math.sin(t * 7.1 + ph), f.y + 0.6 + 0.5 * f.scale, f.z + 0.18 * Math.cos(t * 6.3 + ph));
+      if (f.battery > 0) l.color.setRGB(1, 0.62 + 0.25 * f.battery, 0.4 + 0.5 * f.battery);
+      else l.color.setRGB(1, 0.48, 0.17);
+    }
+  }
+
+  /** Lay a scorch mark. Made on first use; one instanced mesh, the oldest mark goes first. */
+  private scorch(x: number, z: number, r: number): void {
+    const gy = groundAt(x, z);
+    if (gy < WATER_Y + 0.02) return;
+    this.scorchLaid++;
+    let m = this.scorchMesh;
+    if (!m) {
+      const geo = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
+      const mat = new THREE.MeshStandardMaterial({
+        map: paintScorch(), transparent: true, depthWrite: false, roughness: 0.95, metalness: 0,
+        polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
+      });
+      m = this.scorchMesh = new THREE.InstancedMesh(geo, mat, SCORCHES);
+      m.renderOrder = 2;
+      m.frustumCulled = false;
+      this.tmpM.makeScale(0, 0, 0);
+      for (let i = 0; i < SCORCHES; i++) m.setMatrixAt(i, this.tmpM);
+      this.game.scene.add(m);
+    }
+    this.tmpQ.setFromAxisAngle(this.tmpV.set(0, 1, 0), Math.random() * 6.2832);
+    this.tmpM.compose(this.tmpV.set(x, gy + 0.025, z), this.tmpQ, this.tmpS.set(r, 1, r * (0.8 + Math.random() * 0.3)));
+    m.setMatrixAt(this.scorchNext, this.tmpM);
+    m.instanceMatrix.needsUpdate = true;
+    this.scorchNext = (this.scorchNext + 1) % SCORCHES;
+  }
+
+  /** Scorch marks laid so far (tools/fire tests). */
+  get scorches(): number { return this.scorchLaid; }
+
   private runFire(f: FireSlot, dt: number): void {
     if (!this.near(f.x, f.z, 200)) return;
     const A = this.A, B = this.B, k = f.scale, bat = f.battery;
     f.acc += dt * 70 * this.rate * (1 + 0.7 * bat);
     if (bat > 0 && (f.jet -= dt) <= 0) { f.jet = 0.6 + rnd() * 1.6 / bat; this.batteryJet(f); }
+    // The glow it throws on the ground around it: a flat, flickering pool of light, overlapping short sprites.
+    if ((f.glow -= dt) <= 0) {
+      f.glow = 0.1;
+      const fl = Math.max(groundAt(f.x, f.z), WATER_Y) + 0.06, w = (0.05 + 0.3 * this.night) * (0.75 + 0.5 * rnd()) / Math.max(1, k * 0.8);
+      const i = B.add(f.x + sym() * 0.25 * k, fl, f.z + sym() * 0.25 * k, 0, 0, 0, 0.32, (2.8 + rnd() * 0.6) * k, (3 + rnd() * 0.6) * k,
+        w, (bat > 0 ? 0.5 : 0.36) * w, (bat > 0 ? 0.3 : 0.09) * w, 0.6);
+      B.cell[i] = C_DOT; B.flat[i] = 1; B.fin[i] = 0.12; B.rotV[i] = 0;
+    }
     while (f.acc >= 1) {
       f.acc -= 1;
       const pick = rnd();
@@ -905,7 +1106,7 @@ export class Fx {
         // Battery: a white-blue tongue, hotter and faster than the petrol's orange.
         const hot = 0.8 + rnd() * 0.6;
         const i = B.add(f.x + sym() * 0.6 * k, f.y - 0.2 * k + rnd() * 0.3 * k, f.z + sym() * 0.6 * k, sym() * 0.5, (2.6 + rnd() * 2.4) * k, sym() * 0.5,
-          0.35 + rnd() * 0.3, (0.7 + rnd() * 0.4) * k, 0.2 * k, 0.55 * hot, 1.05 * hot, 2.7 * hot, 0.7);
+          0.35 + rnd() * 0.3, (0.7 + rnd() * 0.4) * k, 0.2 * k, 0.55 * hot, 1.05 * hot, 2.7 * hot, this.flames ? 0.5 : 0.7);
         B.grav[i] = -3; B.drag[i] = 0.8; B.wind[i] = 1; B.fin[i] = 0.05; B.erode[i] = 0.5; B.rotV[i] = 0; B.streak[i] = 0.06;
         this.flame(B, i);
       } else if (pick < 0.7) {
@@ -920,6 +1121,9 @@ export class Fx {
         const i = A.add(f.x + sym() * 0.3 * k, f.y + (0.9 + rnd() * 0.5) * k, f.z + sym() * 0.3 * k, sym() * 0.3, (1.6 + rnd()) * k, sym() * 0.3,
           3 + rnd() * 2.2, 0.6 * k, (2.4 + rnd() * 1.4) * k, tone, tone, tone, 0.5);
         A.grav[i] = -0.9; A.drag[i] = 0.6; A.wind[i] = 1.6; A.fin[i] = 0.35; A.erode[i] = 0.55; A.heat[i] = 0.35; A.heatT[i] = 0.4;
+        // A small fire (a bin, a bench, the grass) smokes grey; a car's is black and oily.
+        if (k < 0.75) { const g2 = 0.16 + rnd() * 0.12; A.r[i] = g2; A.g[i] = g2; A.b[i] = g2 * 1.03; }
+        this.smoke(i);
       } else {
         const hot = 0.5 + rnd() * 0.8;
         const i = B.add(f.x + sym() * 0.4 * k, f.y + 0.5 * k, f.z + sym() * 0.4 * k, sym() * 1.2, (2.5 + rnd() * 3) * k, sym() * 1.2,

@@ -400,6 +400,8 @@ export class FireDept {
       battery: bat, need: kind === 'grass' ? DOUSE_GRASS : DOUSE_WRECK * (bat ? BOLT_DOUSE : 1), base, smoulder: 0, relit: 0, prop: null,
     };
     b.fire.battery = bat ? 1 : 0;
+    // Soot on the ground under it (fx/particles.ts scorch decals; unit 2b): a car leaves a big black stain, grass a patch.
+    this.game.fx.emitters.scorch(x, z, kind === 'grass' ? 2.2 : bat ? 4 : 3.2);
     this.blazes.push(b);
     if (kind === 'grass') this.stats.grass++; else this.stats.lit++;
     return b;
@@ -429,6 +431,7 @@ export class FireDept {
       battery: false, need: DOUSE_PROP, base: PROP_SCALE[f], smoulder: 0, relit: 0, prop: p,
     };
     b.fire.battery = 0;
+    this.game.fx.emitters.scorch(p.x, p.z, 1.5);
     this.blazes.push(b);
     this.propHeat.delete(p);
     this.stats.props++;
