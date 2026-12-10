@@ -88,6 +88,22 @@ pause card shows it already).
    out of the sight line (in progress with M3).
 5. **A reset button** ("Start over" on the pause card, and hold Backspace) (in
    progress with M3).
+### Fixes, U1: phone keys no longer overlap (the chat key sat on FIRE): Dec 10, ET
+
+Builder. On a sideways 844x390 phone the four small keys (REPLAY, PHOTO, EMOTE, CHAT) ran down the right edge from the
+pause key and into FIRE (FIRE only appeared since units 3-4 gave her a Molotov and flamethrower), so a tap at FIRE's
+centre landed on CHAT/EMOTE/PHOTO. Also found by the new test: CAM sat on EMOTE and CHAT at the wheel; RADIO sat exactly on
+FIRE at the wheel with a weapon out (only the `custom` layout moved it); the Christmas SNOWBALL key floated at
+right:18px, bottom:46% over FIRE on some heights; at Large in portrait the left column and the pedals collided, and SWAP and
+RADIO ran off a 390-wide screen. Change (`src/ui/touch.css`, `src/world/christmas.ts`): on landscape screens up to 520 tall the
+four small keys form a left column (34 high, 6 apart, as Large already did) clear of the stick ring and the mission card; the
+Large left column is landscape-only; weapons out at the wheel always put RADIO and SWAP beside FIRE (stacked over it on a
+narrow screen); SNOWBALL is a `t-key` in `#touch` beside SWAP. New `tools/touch/overlap.mjs`: 844x390, 932x430, 740x360,
+667x375, 1024x768, 390x844, normal and Large, on foot and in a car, with and without a weapon: no two visible keys overlap, all
+inside the viewport, and a real Chrome touch at FIRE's centre throws a Molotov while chat stays shut and a tap at CHAT's
+centre opens it (69 checks, ALL PASS). `tools/touch/solo.mjs` (Emote/Photo pitch is 34+6 on a short phone) and
+`tools/fire/flamer.mjs --noshots` pass; tsc clean; boots "errors": [] mobile at high and q=low. Pictures in `scratch/touch13/`.
+
 ### Photorealism, unit 9: people (no more glowing at night, lit by the street lamps, cloth folds and fabrics, street colours, feet on the ground): Dec 10, ET
 
 Builder Opus. Shaders and one draw call; no models, textures or downloads (people .glb files untouched, budgets.json

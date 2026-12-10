@@ -63,7 +63,9 @@ check(Math.abs(jump0.w - base * 1.7) < 1.5, 'defaults: Jump is 1.7 thumb units w
 const tops0 = await Promise.all(['.t-replay', '.t-photo', '.t-emote', '.t-chat', '.t-pause'].map(rect));
 check(tops0.every((k) => k.shown && Math.abs(k.w - 48) < 0.6) || tops0.slice(0, 4).every((k) => k.shown), 'defaults: the small keys are 48 wide', tops0.map((k) => k.w.toFixed(0)).join(','));
 const emote0 = tops0[2], photo0 = tops0[1];
-check(Math.abs(emote0.y - photo0.y - 40 - 10) < 0.6, 'defaults: Emote sits 40 + 10 under Photo (today\'s spacing)', `${(emote0.y - photo0.y).toFixed(1)}`);
+// Short sideways phones (height <= 520, Fixes U1) run the four small keys as a left column of 34 + 6; taller screens keep 40 + 10 down the right edge.
+const pitch = vp.h <= 520 ? 34 + 6 : 40 + 10;
+check(Math.abs(Math.abs(emote0.y - photo0.y) - pitch) < 0.6, 'defaults: Emote sits one key + gap from Photo (34 + 6 on a short phone, else 40 + 10)', `${(emote0.y - photo0.y).toFixed(1)}`);
 
 // ── 2. Sizes ──
 await driveCar();

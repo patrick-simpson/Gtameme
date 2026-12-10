@@ -315,33 +315,67 @@
 }
 /* The on-foot FIRE key is a little shorter at Large, so FIRE over JUMP clears the notice card on the right and the radar's chips on the left. */
 #touch.big.foot .t-fire { height: calc(var(--u) * 1.1); }
-#touch.big:not(.lefty) .t-replay, #touch.big:not(.lefty) .t-photo, #touch.big:not(.lefty) .t-emote, #touch.big:not(.lefty) .t-chat {
-  right: auto !important;
-  left: var(--sl) !important;
+/* (Landscape only: held upright the screen is tall, the right edge has room, and the left column would sit on HAND BRAKE and HORN.) */
+@media (orientation: landscape) {
+  #touch.big:not(.lefty) .t-replay, #touch.big:not(.lefty) .t-photo, #touch.big:not(.lefty) .t-emote, #touch.big:not(.lefty) .t-chat {
+    right: auto !important;
+    left: var(--sl) !important;
+  }
+  #touch.big:not(.lefty) .t-replay, #touch.big:not(.lefty) .t-photo, #touch.big:not(.lefty) .t-emote, #touch.big:not(.lefty) .t-chat { top: auto !important; }
+  #touch.big:not(.lefty) .t-chat { bottom: var(--sb); }
+  #touch.big:not(.lefty) .t-emote { bottom: calc(var(--sb) + var(--mh) + var(--g)); }
+  #touch.big:not(.lefty) .t-photo { bottom: calc(var(--sb) + (var(--mh) + var(--g)) * 2); }
+  #touch.big:not(.lefty) .t-replay { bottom: calc(var(--sb) + (var(--mh) + var(--g)) * 3); }
 }
-#touch.big:not(.lefty) .t-replay, #touch.big:not(.lefty) .t-photo, #touch.big:not(.lefty) .t-emote, #touch.big:not(.lefty) .t-chat { top: auto !important; }
-#touch.big:not(.lefty) .t-chat { bottom: var(--sb); }
-#touch.big:not(.lefty) .t-emote { bottom: calc(var(--sb) + var(--mh) + var(--g)); }
-#touch.big:not(.lefty) .t-photo { bottom: calc(var(--sb) + (var(--mh) + var(--g)) * 2); }
-#touch.big:not(.lefty) .t-replay { bottom: calc(var(--sb) + (var(--mh) + var(--g)) * 3); }
+/* Short sideways phones (844x390 and the like) get the same left column at any button size: on the right edge the four small keys ran down into FIRE (Fixes U1). */
+@media (orientation: landscape) and (max-height: 520px) {
+  /* Slimmer keys, 6px apart: the column of four then stops below the mission card above it. */
+  #touch { --mh: calc(34px * var(--km)); }
+  #touch:not(.lefty) .t-replay, #touch:not(.lefty) .t-photo, #touch:not(.lefty) .t-emote, #touch:not(.lefty) .t-chat {
+    right: auto !important;
+    left: var(--sl) !important;
+  }
+  #touch:not(.lefty) .t-replay, #touch:not(.lefty) .t-photo, #touch:not(.lefty) .t-emote, #touch:not(.lefty) .t-chat { top: auto !important; }
+  #touch:not(.lefty) .t-chat { bottom: var(--sb); }
+  #touch:not(.lefty) .t-emote { bottom: calc(var(--sb) + var(--mh) + 6px); }
+  #touch:not(.lefty) .t-photo { bottom: calc(var(--sb) + (var(--mh) + 6px) * 2); }
+  #touch:not(.lefty) .t-replay { bottom: calc(var(--sb) + (var(--mh) + 6px) * 3); }
+}
 
 /* Large: USE is trimmed and slides toward the free thumb's side so it keeps clear of HAND BRAKE and HORN. */
 #touch.big .t-use { width: calc(var(--u) * 1.6); margin-left: calc(var(--u) * -2.4); }
 #touch.big.lefty .t-use { margin-left: calc(var(--u) * 0.8); }
 
-/* With any choice made and weapons out at the wheel, RADIO steps beside FIRE instead of sitting on it, and SWAP beside RADIO, so the stack stays short and clear of the speed ticket. */
-#touch.custom.armed.drive .t-swap {
+/* Weapons out at the wheel (always, not only with a choice made: Fixes U1, RADIO sat exactly on FIRE): RADIO steps beside FIRE instead of sitting on it, and SWAP beside RADIO, so the stack stays short and clear of the speed ticket. */
+#touch.armed.drive .t-swap {
   inset-inline-end: calc(var(--sr) + var(--u) * 5.2 + var(--g) * 4) !important;
   bottom: calc(var(--sb) + var(--u) * 2.1 + var(--g)) !important;
   width: calc(var(--u) * 0.9) !important;
   height: var(--u) !important;
 }
-#touch.custom.armed.drive .t-radio {
+#touch.armed.drive .t-radio {
   inset-inline-end: calc(var(--sr) + var(--u) * 4.3 + var(--g) * 3) !important;
   bottom: calc(var(--sb) + var(--u) * 2.1 + var(--g)) !important;
   height: var(--u) !important;
   width: calc(var(--u) * 0.9) !important;
   font-size: calc(var(--u) * 0.22) !important;
+}
+
+/* A narrow screen (held upright): SWAP and RADIO at the wheel stack over FIRE; the row beside it would run off the edge. */
+@media (max-width: 560px) {
+  #touch.armed.drive .t-swap {
+    inset-inline-end: calc(var(--sr) + var(--u) * 3.1 + var(--g) * 2) !important;
+    bottom: calc(var(--sb) + var(--u) * 3.1 + var(--g) * 2) !important;
+    width: calc(var(--u) * 1.2) !important;
+    height: calc(var(--u) * 0.9) !important;
+  }
+  #touch.armed.drive .t-radio {
+    inset-inline-end: calc(var(--sr) + var(--u) * 3 + var(--g) * 2) !important;
+    bottom: calc(var(--sb) + var(--u) * 4.1 + var(--g) * 3) !important;
+    width: calc(var(--u) * 1.3) !important;
+    height: calc(var(--u) * 0.9) !important;
+    font-size: calc(var(--u) * 0.27) !important;
+  }
 }
 
 /* Left-handed: the thumb clusters swap sides. Keys that sit up with PAUSE keep the corner the radar does not own. */

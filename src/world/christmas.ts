@@ -806,11 +806,12 @@ export class Christmas {
     if (!this.button) {
       const b = this.button = document.createElement('button');
       b.type = 'button'; b.textContent = 'SNOWBALL';
-      b.style.cssText = 'position:fixed;right:18px;bottom:46%;z-index:30;padding:10px 12px;border-radius:22px;border:2px solid #fff;background:rgba(40,70,110,.55);color:#fff;font:600 13px "Barlow Semi Condensed",sans-serif;letter-spacing:.06em;display:none;touch-action:none';
+      // A touch key in the phone's own layer (ui/touch.css .t-snow places it beside SWAP; it once floated over the middle of FIRE).
+      b.className = 't-key t-snow';
       b.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); this.throwKey = true; });
-      document.body.appendChild(b);
+      (document.getElementById('touch') ?? document.body).appendChild(b);
     }
-    const want = show ? 'block' : 'none';
+    const want = show ? 'flex' : 'none';
     if (this.button.style.display !== want) this.button.style.display = want;
   }
 }
