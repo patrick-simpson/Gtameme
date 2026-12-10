@@ -39,7 +39,7 @@ export interface RailHost {
   roadPeds(): readonly RoadPed[];
   unseen(x: number, z: number, near: number, front: number): boolean;
   newWid(): number;
-  kindFor(district: District | null, avenue: boolean): VehicleKind;
+  kindFor(district: District | null, avenue: boolean, mainland?: boolean): VehicleKind;
   fresh(d: Driver): void;
   /** The driver gets out and walks off (after a knock). */
   leaveCar(d: Driver, v: Vehicle): void;
@@ -107,7 +107,13 @@ export class StreetDrivers {
     const KW: Record<string, number> = { highway: 1.3, arterial: 1, bridge: 0.6, local: 0.45, ramp: 0.35 };
     this.pickW = new Float64Array(this.main.length);
     let acc = 0;
-    this.main.forEach((e, i) => { acc += e.deck ? 0 : e.len * (KW[e.kind ?? 'local'] ?? 0.5); this.pickW[i] = acc; });
+    // Downtown's through streets (Main St and round the square) twice over again: the town's busiest (Dec 10).
+    const downtown = (e: RoadEdge): boolean => {
+      if (e.kind !== 'arterial') return false;
+      const p = G.pointAt(e, e.len / 2), d = G.districtAt(p.x, p.z);
+      return d === 'main' || d === 'square';
+    };
+    this.main.forEach((e, i) => { acc += e.deck ? 0 : e.len * (KW[e.kind ?? 'local'] ?? 0.5) * (downtown(e) ? 2 : 1); this.pickW[i] = acc; });
     this.phaseB = new Uint8Array(G.edges.length * 2);
     this.through = new Uint8Array(G.edges.length * 2);
     for (let id = G.isle.nodes; id < G.nodes.length; id++) this.classify(G.nodes[id]);
@@ -262,7 +268,7 @@ export class StreetDrivers {
     const s = rng.range(s0, s1), nl = this.lanes(e);
     const p = this.lanePt(e, dir, s, 0, this.p0);
     if ((p.x - a.x) ** 2 + (p.z - a.z) ** 2 > far * far) return false;
-    const kind = host.kindFor(this.G.districtAt(p.x, p.z), nl >= 2 && e.kind !== 'highway');
+    const kind = host.kindFor(this.G.districtAt(p.x, p.z), nl >= 2 && e.kind !== 'highway', true);
     const lane = kind === 'bus' ? nl - 1 : rng.int(0, nl - 1), off = railOff(e, lane);
     const x = p.x - p.tz * off, z = p.z + p.tx * off;
     if (!host.unseen(x, z, near, front)) return false;

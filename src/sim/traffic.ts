@@ -25,8 +25,14 @@ import { roads } from '../world/roadCond';
 
 /** The most left and pushed cars the town keeps wherever they stand; past this the ones nobody can see are towed. */
 const KEPT_MAX = 40;
-/** Head count at full density. */
+/** Head count at full density round a player on the island. */
 const CARS = 24;
+/**
+ * Round a player on the mainland, at full density (Dec 10, owner: "not enough cars"). Its streets are long and open,
+ * seen far down, where the island's grid hides all but the next block: the same 185 m round the player needs more cars
+ * to look as lived-in. The pool is this size; on the island only CARS' share of it drives.
+ */
+const CARS_MAINLAND = 34;
 /** A player this close to the open bridge's line sees along it: cars are seeded on the deck and kept the length of it. */
 const BRIDGE_NEAR = 360;
 /** How far from its player a car on the deck is kept (the deck is about 640 m long). */
@@ -181,7 +187,8 @@ export class Traffic {
       }
       this.nLane[e.id * 2 + 1] = f; this.nLane[e.id * 2] = b;
     }
-    const n = Math.round(CARS * clamp(game.quality.density, 0.4, 1));
+    const dens = clamp(game.quality.density, 0.4, 1), n = Math.round(CARS_MAINLAND * dens);
+    this.isleN = Math.round(CARS * dens);
     for (let i = 0; i < n; i++) {
       const d: Driver = {
         v: null, r: null, e: plan.edges[0], to: plan.nodes[0], next: plan.edges[0], turnKind: 0,
@@ -209,8 +216,14 @@ export class Traffic {
 
   /** How many cars the hour calls for: the streets empty out at night. */
   private target(): number {
-    return Math.max(3, Math.round(this.drivers.length * (1 - 0.45 * this.game.sky.night)));
+    // The island's head count, and the mainland's for the share of the town's players who are over there.
+    let main = 0;
+    for (const a of this.anchors) if (a.z < MAIN_SPLIT_Z) main++;
+    const full = this.isleN + (this.drivers.length - this.isleN) * (main / Math.max(1, this.anchors.length));
+    return Math.max(3, Math.round(full * (1 - 0.45 * this.game.sky.night)));
   }
+  /** The island's head count (CARS at this quality); the pool holds the mainland's. */
+  private isleN = 0;
 
   private active(): number {
     let n = 0;
@@ -318,7 +331,8 @@ export class Traffic {
           if (many) for (const b of anchors) if (b.n < a.n) a = b;
           if (a.n >= share) continue;
           if (a.jumped) for (let k = 0; k < 60 && !d.v; k++) this.seatAt(d, a, 25, 160, 0);
-          else for (let k = 0; k < 3 && !d.v; k++) this.seatAt(d, a, 70, 165, 120);
+          // (The mainland's pick is from all its streets, kilometres of them, so most land out of reach: more tries there.)
+          else for (let k = 0, n = a.z < MAIN_SPLIT_Z ? 8 : 3; k < n && !d.v; k++) this.seatAt(d, a, 70, 165, 120);
           if (d.v) { active++; a.n++; d.anchor = anchors.indexOf(a); }
           continue;
         }
@@ -605,11 +619,14 @@ export class Traffic {
     if (d.lane > n - 1) d.lane = n - 1;
   }
 
-  kindFor(district: District | null, avenue: boolean): VehicleKind {
+  kindFor(district: District | null, avenue: boolean, mainland = false): VehicleKind {
     const rng = this.rng, r = rng.next();
     // (No random buses any more: the Harbor Line's three routes run to a timetable, sim/bus.ts.)
     void avenue;
-    const cabs = district === 'downtown' || district === 'strand' ? 0.3 : district === 'industrial' || district === 'port' ? 0.03 : 0.1;
+    // Tepid Falls is a mill town, not a city: a cab now and then downtown (its rank stands on Main St), hardly any
+    // elsewhere. (It was one car in five, the island's suburban share, which left little room for anything else.)
+    const main = district as string | null, cabs = mainland ? (main === 'main' || main === 'square' ? 0.07 : 0.025) - 0.11
+      : district === 'downtown' || district === 'strand' ? 0.3 : district === 'industrial' || district === 'port' ? 0.03 : 0.1;
     if (r < 0.11 + cabs) return 'taxi';
     if (district === 'industrial' || district === 'port') {
       const w = rng.next();

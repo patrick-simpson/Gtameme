@@ -88,6 +88,45 @@ pause card shows it already).
    out of the sight line (in progress with M3).
 5. **A reset button** ("Start over" on the pause card, and hold Backspace) (in
    progress with M3).
+### Fixes, U9: a busier mainland and Claude FM by default: Dec 10, ET
+
+Builder Opus. Owner (Dec 10 evening): "not enough cars [on the mainland], not enough Bolts, too many traffic barriers;
+Claude FM the default all the time when you hop in a car". Files: `sim/traffic.ts`, `sim/streetTraffic.ts`,
+`world/progress.ts`, `world/streets.ts`, `ent/vehicleSpecs.ts`, `audio/radio.ts`. No models, no protocol change.
+Measured first (scratch/main19/measure.mjs: carried along the streets at 22 m/s, cars within 185 m, per km of road
+within 185 m): moving traffic was already at its cap of 24 everywhere (island 10-12/km, mainland 9-21/km), parked
+island 25-28/km, mainland 6-22/km. Why the town looked empty: its long open streets are seen far past the 185 m the
+cars live in (the island's grid hides all but the next block), Main St's kerbs held a car every ~70 m, and one car in
+five in town was a taxi.
+- Traffic: the pool is `CARS_MAINLAND` 34 at full density (27 medium, 17 low); round a player on the island only the
+  old 24 (12 low) drive, round a mainland player all 34 (a host shares by how many of the town are over there). 8
+  seat tries a frame on the mainland (3 on the island): its pick is from kilometres of street. Downtown arterials
+  (Main St, the square) weigh 2x in the pick. Mainland taxis 7% downtown, 2.5% elsewhere (was 21%).
+- Kerbs: odds of a kerb place 0.42 downtown, 0.24 elsewhere (0.2; dice count unchanged, nothing after moves); share
+  put out 0.6 x density alone, 0.6 in a town (0.5): Main St 15 -> 31 places in 260 m. After (moving): mainland 25-34
+  moving within 185 m, 13-31/km; parked Main St 22 -> 35/km, round the square 18 -> 40, bridge foot 18 -> 32.
+- Bolt: `common` 2 -> 6. Bolt share of traffic: island suburbs 3.8% -> 10.6%, downtown 2.8 -> 7.5, mainland 3.8 ->
+  12-13; mainland kerbs 4.2 -> 12; its six real colours.
+- Barriers: only the stage barriers stand on the new streets (the Thruway end barrier is old-grid only; the bridge's
+  are its unbuilt gap). Now only closed arterials, highways and ramps are barred (a closed side street of houses is
+  just quiet: no traffic, kerb cars or jobs) and a second barrier on the same road within 40 m at another crossing is
+  dropped. By stage 0/1/2/3: 6/12/28/19 -> 2/6/15/7. The lawns always went round them: they mark, never gated.
+- Radio (`Radio.keys()`, runs with the context asleep too): each new car with a radio (driver or passenger; not the
+  bus, train, ferry or boats) tunes to Claude FM, or the first generated station if Claude FM failed this session; the
+  dial still turns; the saved setting is not written. Before: the last station (or off) came back.
+Cost: Main St drive, real loop, q=high avg 16.4 -> 17.1-17.8 ms (median 10.5 -> 11.2), standing 17.1 -> 17.9-18.7,
+draw calls 512 -> 554-562; q=low standing 8.2 -> 8.6. rafprobe mainst high move 25.3 -> 25.8 avg. A ~200 ms hitch every
+few seconds while moving on the mainland is OLD (same times on HEAD; scratch/main19/hitch.mjs). Net: a host's traffic
+frame round a mainland player is up to 6 + 34 x 15 = 516 bytes (was 366), 10 a second: about 5.2 kB/s worst case per
+guest (3.7 before); limits 96 cars and 4096 bytes a frame.
+Pictures scratch/main19/: before_/after_ mainst, residential, exits, barrier0 (stage 0: Porch St's barrier gone),
+barrier1 (stage 1: three arterial barriers, kept), barrier2; before_radio / after_radio (dial left on a station).
+Tests: fire/*.mjs (8) --noshots, fuel/fuel, fx/effects, touch/overlap, net/weapons, radio/react, net/traffic,
+traffic/bridge, net/story --only=town, unlocks/solo, interiors/nightlife, scratch/main19/boltradio.mjs ALL PASS (fire/props
+and touch/overlap failed once in the batch, "every fire goes out" and the 740x360 Molotov throw, and passed alone);
+boots errors [] at high, q=low, mainland medium, --mobile; tsc clean. ghostwalls: the stage barriers add no ghost; it
+exits 1 on one bench (ground.ts putFurn at -555,-2529, 8.9 m up), the same on HEAD.
+
 ### Fixes, U4: Main St, civic, riverfront and houses look real: Dec 10, ET
 
 Builder Opus. Owner item 3. Files: `src/world/urbanDetail.ts` (new `urbanModelHook`, `windowUV`, `glassBld` / `glassHouse` /

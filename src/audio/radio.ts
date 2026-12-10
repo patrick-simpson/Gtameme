@@ -606,6 +606,8 @@ export class Radio {
   /** Claude FM's hidden YouTube player. Loads nothing until she first tunes to it. */
   readonly fm: ClaudeFM;
   private wasIn = false;
+  /** keys(): she was in a car with a radio last frame (each new car tunes to Claude FM). */
+  private carWas: unknown = null;
   private paused = false;
 
   constructor(private readonly core: AudioCore, private readonly game: Game) {
@@ -705,6 +707,20 @@ export class Radio {
   /** The radio key, read whether or not the context is awake yet; and Claude FM, which lives outside the context. */
   keys(): void {
     const g = this.game, s = save.data.settings, v = g.player.seated;
+    // Every time she gets into a car (driving it, or riding in somebody's), the radio starts on Claude FM, whatever it
+    // was left on last time (owner, Dec 10); she can still turn the dial while she drives. Off the air this session
+    // (failed), the first generated station, as the dial does. The saved setting is left alone: only the dial writes it.
+    // Here, not in update(), so it holds before the audio context has woken (and with the sound off).
+    const car = !!v && !v.sunk && v.id < 9000 && v.spec.kind !== 'bus';
+    if (car && this.carWas !== v) {
+      const want = this.fm.state === 'failed' ? 1 : 0;
+      if (this.station !== want) {
+        this.station = want;
+        if (this.player) { this.player.stop(this.core.now); this.player = null; }
+        this.tuneAt = 0;
+      }
+    }
+    this.carWas = car ? v : null;
     if (v && g.input.hit('radio')) this.next();
     if (this.station === 0 && this.fm.state === 'failed') this.station = 1;
     const fm = this.station === 0 && !!v && !v.sunk && !this.paused && document.visibilityState !== 'hidden'
@@ -734,7 +750,8 @@ export class Radio {
   update(_dt: number): void {
     const c = this.core, g = this.game, v = g.player.seated, t = c.now;
     const inCar = !!v && !v.sunk;
-    // (No tag when she only rides: the train, the ferry and the bus have no car radio to tune.)
+    // (No tag when she only rides: the train, the ferry and the bus have no car radio to tune. keys() has already put
+    // the dial back on Claude FM for this car.)
     if (inCar && !this.wasIn && this.station >= 0 && v.id < 9000 && v.spec.kind !== 'bus' && v.driver === 'player') this.show();
     this.wasIn = inCar;
     if (this.station >= this.count() || (this.station > 0 && !this.onAir(this.station))) this.station = -1;

@@ -416,7 +416,9 @@ interface Parked { x: number; z: number; h: number; kind: VehicleKind; tint: num
  * the same places, whatever its quality setting (as Game.placeStart does for the island's), and only on the streets
  * the TOWN has open. Alone it is the quality's share, as before.
  */
-const MAINLAND_TOWN_SHARE = 0.5;
+const MAINLAND_TOWN_SHARE = 0.6;
+/** Alone: this share of the kerbs at full density (0.5 until Dec 10; the owner found the town too empty). */
+const MAINLAND_SHARE = 0.6;
 
 /** The collection boxes, the barriers across streets that are not open yet, and the trickle. A system: game.systems updates it. */
 export class ProgressWorks {
@@ -472,7 +474,7 @@ export class ProgressWorks {
   private parking(): void {
     const game = this.game, pl = game.player, edges = (game.plan.streets ?? game.plan).edges;
     // (`progress` is the town's while a town is on the screen: its streets, and the town's share of places.)
-    const share = progress.mine ? MAINLAND_TOWN_SHARE : 0.5 * game.quality.density;
+    const share = progress.mine ? MAINLAND_TOWN_SHARE : MAINLAND_SHARE * game.quality.density;
     let budget = 8;
     for (const s of this.parked) {
       if (!s.v && !(s.roll < share)) continue;
@@ -534,6 +536,14 @@ export class ProgressWorks {
     g.name = 'stage-barriers';
     this.root.add(g);
     const flat = new Batch(), boards = new Map<number, Batch>();
+    // Far fewer than there were (Dec 10, owner: "too many traffic barriers"; 28 stood at stage 2, three to a crossing).
+    // The town is open country, so a barrier never kept anybody out (the lawns go round it): it says where the open
+    // town ends. So only the roads INTO the closed part are barred, the through roads and ramps (arterial, highway,
+    // ramp); a side street of houses that is not open yet is simply quiet (no traffic, no kerb cars, no jobs) until its
+    // stage opens. And one closure for each road: a barrier on the same road within 40 m of one at another crossing is
+    // that closure again (Second Thought Ave stood barred three times in 70 m). Both arms of a road across one crossing
+    // keep theirs. The old grid (?streets=old) has no kinds: barred as before.
+    const placed: { x: number; z: number; name: string; node: number }[] = [];
     for (const n of plan.nodes) {
       if (!n.land) continue;
       let open = false;
@@ -542,6 +552,7 @@ export class ProgressWorks {
       for (const id of n.edges) {
         const e = plan.edges[id];
         if (!e.closed || e.deck) continue;
+        if (e.kind === 'local') continue;
         // The barrier stands across the street's mouth, half a junction and a bit out along its centreline.
         let x: number, z: number, away: number;
         const half = (e.horiz ? n.hx : n.hz) + 6, hn = Math.max(n.hx, n.hz) + 6;
@@ -557,6 +568,8 @@ export class ProgressWorks {
           away = e.horiz ? (e.a === n.id ? Math.PI / 2 : -Math.PI / 2) : (e.a === n.id ? 0 : Math.PI);
           x = n.x + Math.sin(away) * half; z = n.z + Math.cos(away) * half;
         }
+        if (placed.some((p) => p.name === e.name && p.node !== n.id && (p.x - x) ** 2 + (p.z - z) ** 2 < 40 * 40)) continue;
+        placed.push({ x, z, name: e.name, node: n.id });
         const dx = Math.sin(away), dz = Math.cos(away), y = roadY(x, z), face = away + Math.PI;
         sawhorses(flat, x, y, z, face, e.hw * 2 - 0.4);
         this.barrierStages.push(e.stage);

@@ -490,9 +490,13 @@ export class StreetGraph {
       if (e.kind !== 'local' && e.kind !== 'arterial') continue;
       if (e.divided && e.lanes >= 2) continue;
       const A = this.nodes[e.a], B = this.nodes[e.b], off = e.hw - 1.35;
+      // A kerb place every 6.6 m stands a chance of being one: downtown (Main St, the square) most of them, as a
+      // downtown's kerbs are; elsewhere about one in four. (0.2 everywhere until Dec 10, when the owner found the town
+      // empty. The dice are drawn either way, so nothing after this moves.)
+      const mid = this.pointAt(e, e.len / 2), dt = streetDistrict(mid.x, mid.z), odds = dt === 'main' || dt === 'square' ? 0.42 : 0.24;
       for (let s = A.hx + 14; s < e.len - B.hx - 14; s += 6.6) {
         for (const side of [-1, 1]) {
-          if (!rng.chance(0.2)) continue;
+          if (!rng.chance(odds)) continue;
           if (e.oneWay && side < 0) continue;
           const p = this.pointAt(e, s);
           // Right of a -> b travel is (-dz, dx).
