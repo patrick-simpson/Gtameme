@@ -41,6 +41,23 @@ the "Room 404" door, typed cheat words, the pun shop signs, the WDOOF billboard.
 Still owed: the pause-menu stat "Mistakes made: 0*" belongs to the M4 menu (the M1
 pause card shows it already).
 
+### Open items, V1: the flaky fire test and the floating bench: Dec 11, ET
+
+Builder. Files: `tools/fire/props.mjs`, `tools/world/ghostprobe.js` (no game code changed).
+- Flaky `fire/props.mjs` ("every fire goes out", then "left charred"): not a game bug. The test picks two bins by chance;
+  when the pair is the one at -514,393 (about half the runs) it stands by a busy street. The caps step (`igniteAt` with
+  `cars: 30`) sets the queued cars alight, a burning prop or car warms the car 5 m behind it, so a row of wrecks catches
+  one from the next, and the crew (2 engines) was still on them when the 260 s ran out; the props were never reached
+  (left-over list: 3-6 wrecks along the road, props at life 65). The charred check failed only as a result. Fix in the test:
+  before the engine is let loose, car fires are put out and every car but the trucks and hers is cleared off the pair's street
+  (and again each second as traffic drives in); on failure the check now prints what is left burning, the trucks' states
+  and where she is. 8 runs in a row pass at high (and one at q=low), the other 7 fire tests pass.
+- Ghost-wall bench at -555,-2529 ("8.9 m up"): not floating. 8.9 is the prop's absolute top; it stands on Dithers Hill's
+  walk at 8.0 m, drawn and placed right (screenshot checked). The probe took its floor as the highest ground in a ring round
+  the prop, 5 cm above the bench's own foot on that slope, so its three sample heights (0.31, 0.51, 0.76 m) missed the
+  seat (0.45 m) and fell between back slats: 0 of 24 hits. `ghostprobe.js probeProp` now also samples from the prop's own
+  floor when that is lower; `ghostwalls.mjs` exits 0 (0 ghosts, was 1).
+
 ### Owner decisions since M1 (Nov 18, 2026) — these override older text in this file
 
 1. **Not low-poly: as realistic as a browser can manage.** The owner asked for

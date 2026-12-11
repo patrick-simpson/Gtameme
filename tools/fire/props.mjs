@@ -155,20 +155,37 @@ try {
   const douse = await ev(async () => {
     const G = window.__game, g = G.game, f = window.__f, A = window.__A, B = window.__B;
     for (const b of f.blazes) if (b.kind === 'prop') b.life = 400;
+    // The test is about the props. Traffic near them is a hazard to it, not part of it: the caps step above set cars alight
+    // along the kerb (igniteAt cars:30), and a burning prop or car warms the queue beside it, so a row of wrecks catches one
+    // from the next (5 m apart) and the crew spends its minutes on those first (the flaky "every fire goes out" on the
+    // two-bin pair at -514,393, always with wrecks in the left-over list). Put the car fires out and clear every other car
+    // (not the trucks, not hers) off the pair's street now and again every second as traffic drives in.
+    const clearCars = () => {
+      for (const v of [...g.vehicles.list]) {
+        if (f.isTruck(v) || v === g.player.vehicle) continue;
+        if (Math.hypot(v.x - A.x, v.z - A.z) < 90) g.vehicles.remove(v);
+      }
+      for (let i = f.blazes.length - 1; i >= 0; i--) if (f.blazes[i].kind !== 'prop') f.out(i, false);
+    };
+    clearCars();
     delete f.dispatch;
     // Keep her by the pair, so the engine comes to the fire she can see.
     G.teleport(A.x + 14, A.z + 10, 0);
     let out = -1, arrived = -1;
     for (let sec = 1; sec <= 260 && out < 0; sec++) {
       for (let s = 0; s < 4; s++) G.step(15);
+      clearCars();
       if (arrived < 0 && f.stats.arrived > 0) arrived = sec;
       if (f.blazes.length === 0) out = sec;
     }
-    return { out, arrived, st: f.stats, Ab: f.propsNear(A.x, A.z, 0.3)[0], Bb: f.propsNear(B.x, B.z, 0.3)[0] };
+
+    const left = f.blazes.map((b) => `${b.kind}:${b.fuel ?? ''}@${b.x.toFixed(0)},${b.z.toFixed(0)} life ${Math.round(b.life)}`);
+    const trucks = [...f.trucks].map((k) => JSON.stringify({ x: Math.round(k.x), z: Math.round(k.z), st: k.state ?? k.mode ?? k.phase }));
+    return { out, arrived, left, trucks, me: [Math.round(g.player.x), Math.round(g.player.z)], st: f.stats, Ab: f.propsNear(A.x, A.z, 0.3)[0], Bb: f.propsNear(B.x, B.z, 0.3)[0] };
   });
   console.log('stats', JSON.stringify(douse.st));
   check(douse.arrived > 0 && douse.st.propDoused >= 1, 'the engine comes and the crew douses burning props', `arrived ${douse.arrived}s, props doused ${douse.st.propDoused}, burnt out ${douse.st.charred - douse.st.propDoused}`);
-  check(douse.out > 0, 'every fire goes out', `at ${douse.out}s`);
+  check(douse.out > 0, 'every fire goes out', `at ${douse.out}s` + (douse.out > 0 ? '' : `; left ${douse.left.join(' | ')}; trucks ${douse.trucks.join(' ')}; player ${douse.me}`));
 
   // 7. Charred: dark, and will not light again.
   const ch = await ev(() => {

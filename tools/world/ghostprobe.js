@@ -189,7 +189,13 @@ window.__ghostProbe = (() => {
     let n = 0, hit = 0; const miss = [];
     if (!p.alive) return { n, hit, miss };
     const base = Math.max(...[0, 2, 4, 6].map((k) => floorAt(p.x + Math.cos(k * Math.PI / 4) * (p.r + OUT), p.z + Math.sin(k * Math.PI / 4) * (p.r + OUT), p.h - 0.3, null)));
-    const hs = [base + 0.25, base + 0.45, base + 0.7, base + 1.2].filter((y) => y < p.h - 0.05);
+    // On a slope the highest floor round the prop sits a few cm above the ground the prop stands on, which moved every
+    // sample of a thin-framed bench off its seat (0.45 m) and between its back slats (the bench at -555,-2529 on Dithers Hill:
+    // drawn and standing, 0 of 24 samples hit). Sample from the prop's own foot too (p.h minus its height is that floor).
+    const own = floorAt(p.x, p.z, p.h - 0.3, null);
+    const hs = [base + 0.25, base + 0.45, base + 0.7, base + 1.2];
+    if (own < base - 0.02) hs.push(own + 0.25, own + 0.45, own + 0.7, own + 1.2);
+    for (let i = hs.length - 1; i >= 0; i--) if (hs[i] >= p.h - 0.05) hs.splice(i, 1);
     // A low prop with something higher beside it (a kerb, a planter): a few heights across what is left of it, not one
     // (one height could fall between a bench's back slats).
     if (!hs.length && p.h - base > 0.3) hs.push(base + (p.h - base) * 0.3, (base + p.h) / 2, p.h - 0.1);
