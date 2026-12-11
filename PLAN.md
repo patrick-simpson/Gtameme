@@ -41,6 +41,34 @@ the "Room 404" door, typed cheat words, the pun shop signs, the WDOOF billboard.
 Still owed: the pause-menu stat "Mistakes made: 0*" belongs to the M4 menu (the M1
 pause card shows it already).
 
+### Open items, V3: Main Street windows cost less: Dec 11, ET
+
+Builder. File: `src/world/urbanDetail.ts` (urbanModelHook only: two `if`s became one-pass loops). Nothing else changed: same maths,
+no new attribute, uniform, texture or draw call; phones' lite path untouched in kind.
+- Found: the room behind each pane was paid for by EVERY pixel of every Blender model (brick, trim, roofs, siding). Profiled with
+  `?urbmx`: room 0.29 ms, grain 0.14, streak ~0 on the Main St view. A variant whose room branch is never taken
+  (`if ( urbGl > 0.5 && uUrbM.w < -1.0 )`) cost exactly as much as the room on (16.50 vs 16.51 ms): ANGLE's D3D compiler had
+  flattened the `if` (ANGLE writes plain `if`s; the HLSL in scratch/win24/mainst.hlsl via WEBGL_debug_shaders; FXC chose to run
+  both sides). Ternaries were not the issue (ANGLE already turns them into if/else).
+- Fix: the room and the high-quality grain are each written as `for ( int urbK = 0; urbK < int( cond ); urbK++ )`. A loop with a
+  per-pixel count cannot be flattened (ANGLE emits it as a real loop), so it is a real branch: only panes pay for rooms, only plain
+  stone inside 35 m for the grain. The same trick could buy back some of U3's street-detail cost (urbanHook) if wanted.
+GPU (EXT_disjoint_timer_query, scratch/win24/gpu.mjs = town18's views with U4's source swapped in between interleaved boots, median of
+40 frames, 1920x1080, Iris Xe, high), clean run of 3 rounds, `urbm=0` / U4 / V3:
+Main St 16.10 [16.05-16.18] / 16.54 [16.50-16.58] / 16.31 [16.29-16.33]: +0.44 -> +0.21 ms; Main St close 18.96 / 19.36 / 19.10:
++0.40 -> +0.14; houses 16.27 / 16.33 / 16.34 (+0.06 -> +0.07, unchanged); mill 14.85 / 15.06 / 15.07 (+0.21, unchanged).
+An earlier 3-round run had one noisy Main St round (V3 16.20-16.61); pooled over both runs Main St +0.45 -> +0.26, close +0.41 ->
++0.15. Phones (q=low --mobile, 2 rounds): 3.30 / 3.35 / 3.37 Main St, no change (inside noise).
+Look: scratch/win24/ u4/ (U4's source), u4b/ (U4 again, the noise floor), after/ (V3), 1920x1080 high, 13 views incl. upclose /
+upnight (upper windows from across the street, day and night), mainclose / mainclosenight (shopfront glass). Pixel diff on the
+building areas: about 20% of pixels move by 1-2 levels in 255 (the compiler orders the same maths differently), 0.5% by more than
+2, 0.03% by more than 8 (single pixels along window-frame edges); nothing visible in the 3x zoomed crops (crop_*.png: U4 |
+V3 | difference x16) of upper windows and shopfronts by day and night. Whole-frame differences elsewhere are traffic and people
+(cmp_*.png: U4 | V3 over the difference x8; residnight's big number is a car that drove into one shot).
+Tests: fire/*.mjs (8) --noshots, fx/effects, touch/overlap ALL PASS; boots errors [] at high, q=low, mainland medium, --mobile;
+tsc clean.
+Owed: Main St is about +0.2 ms, the mill +0.2 (its streak fetch and panes; not touched); the `urbmx` probe defines can go.
+
 ### Open items, V2: cars all the way down the street: Dec 11, ET
 
 Builder. Files: `src/sim/farTraffic.ts` (new), `sim/traffic.ts` (onFar, seatFrom, kindFor takes an rng), `sim/ambient.ts` (owns it),

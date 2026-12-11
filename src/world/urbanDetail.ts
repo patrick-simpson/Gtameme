@@ -565,7 +565,8 @@ export function urbanModelHook(sh: THREE.WebGLProgramParametersWithUniforms, o: 
       // Plain stone, trim and paint (alpha 0) take a grain close up: the aggregate sheet's stone albedo on the face's plane.
       vec2 urbGu = ( vec2( urbA, urbWp.y ) * urbUp + urbWp.xz * ( 1.0 - urbUp ) ) * ${f(1 / 1.3)};
       vec2 urbGx = dFdx( urbGu ), urbGy = dFdy( urbGu );
-      if ( urbDist < 35.0 && vColor.a < 0.01 ) {
+      // A loop run once or not at all is this shader's branch (the room below says why).
+      for ( int urbK = 0; urbK < int( step( urbDist, 35.0 ) * step( vColor.a, 0.01 ) ); urbK++ ) {
         float urbGr = textureGrad( uUrbTex, urbGu, urbGx, urbGy ).b - 0.5;
         diffuseColor.rgb *= 1.0 + 0.32 * urbGr * ( 1.0 - smoothstep( 15.0, 35.0, urbDist ) );
       }
@@ -581,7 +582,11 @@ export function urbanModelHook(sh: THREE.WebGLProgramParametersWithUniforms, o: 
     }`);
   fs = fs.replace('#include <aomap_fragment>', `
     #ifndef URBMX_ROOM
-    if ( urbGl > 0.5 ) {
+    // Open items V3 (Dec 11): the room is a loop run once on a pane and not at all elsewhere. Written as an if, ANGLE's
+    // D3D compiler flattened it: every pixel of every model (brick, trim, roofs) worked out the room and threw it away.
+    // Measured with the branch never taken: the same time as with it on. A loop with a per-pixel count is always a real
+    // loop ([loop]), so only the panes pay. Same maths, same pictures; Main St views +0.39 -> ~+0.15 ms.
+    for ( int urbK = 0; urbK < int( urbGl ); urbK++ ) {
       vec3 urbV = urbR / urbDist;
       vec3 urbN = vec3( urbNh.x, 0.0, urbNh.y );
       vec3 urbT = vec3( urbN.z, 0.0, - urbN.x );
