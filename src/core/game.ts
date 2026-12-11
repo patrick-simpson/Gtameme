@@ -403,7 +403,7 @@ export class Game {
     flip.swap();
     if (this.post?.enabled) this.post.render();
     else {
-      carSsr.uSsrOn.value = 0; // the car reflections' copy of the last frame is not being kept
+      carSsr.uSsrOn.value = carSsr.uRevOn.value = 0; // the car reflections' copy of the last frame is not being kept
       this.renderer.setRenderTarget(null);
       this.renderer.render(this.scene, this.camera);
     }

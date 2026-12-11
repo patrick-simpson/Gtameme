@@ -708,6 +708,61 @@ vec4 carSsr( vec3 P, vec3 R, float facing, float fwN, float cap ) {
   col *= min( 1.0, cap / max( max( col.r, col.g ), max( col.b, 1e-4 ) ) );
   return vec4( col, hit * fw * e.x * e.y * ( 1.0 - smoothstep( 0.5, 1.0, dh ) ) );
 }
+` + /* glsl */`
+uniform sampler2D tRev;
+uniform sampler2D tRevZ;
+uniform mat4 uRevVP;
+uniform vec2 uRevNF;
+uniform float uRevOn;
+// How far behind the town in the picture behind the camera a point on the ray is (positive: hidden behind it).
+float revDz( vec4 c ) {
+  vec2 uv = c.xy / c.w * 0.5 + 0.5;
+  float d = texelFetch( tRevZ, ivec2( clamp( uv, 0.0, 0.9999 ) * vec2( textureSize( tRevZ, 0 ) ) ), 0 ).x;
+  return c.w - uRevNF.x * uRevNF.y / ( uRevNF.y - d * ( uRevNF.y - uRevNF.x ) );
+}
+// V4: the same walk through the picture of the street behind the camera (see Vehicles.behind), for rays that come back
+// past the camera, which the screen never shows: a door seen face-on, the flank of a car beside the pavement.
+vec4 carRev( vec3 P, vec3 R, float cap ) {
+  vec4 C0 = uRevVP * vec4( P, 1.0 ), CR = uRevVP * vec4( R, 0.0 );
+  float fw = uRevOn * smoothstep( 0.05, 0.3, CR.w ) * ( 1.0 - smoothstep( 20.0, 28.0, distance( P, cameraPosition ) ) );
+  int n = fw > 0.0 ? REV_STEPS : 0;
+  // A car beyond the mirror eye starts behind it: the walk begins where the ray comes in front of it.
+  float t0 = max( 0.0, ( uRevNF.x + 0.2 - C0.w ) / max( CR.w, 1e-3 ) );
+  float lo = t0, t = t0 + 0.3, hit = 0.0, dh = 0.0, zLo = -1.0, zHi = 1.0, free = 0.0;
+  for ( int i = 0; i < n; i++ ) {
+    vec4 c = C0 + CR * t;
+    vec2 uv = c.xy / c.w * 0.5 + 0.5;
+    if ( uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0 ) break;
+    float dz = revDz( c ), th = 0.3 + 0.6 * ( t - t0 );
+    // A hit needs a stride in the open before it: a start already hidden (a post between the mirror eye and the car) is not one.
+    if ( free > 0.0 && dz > 0.0 && dz < th ) { hit = 1.0; dh = dz / th; break; }
+    free = max( free, step( dz, 0.0 ) );
+    lo = t; t = t0 + ( t - t0 ) * REV_GROW;
+  }
+  float hi = t;
+  int m = hit > 0.0 ? 4 : 0;
+  for ( int j = 0; j < m; j++ ) {
+    float h = 0.5 * ( lo + hi ), dz = revDz( C0 + CR * h );
+    if ( dz > 0.0 ) { hi = h; zHi = dz; } else { lo = h; zLo = dz; }
+  }
+  float th = hit > 0.0 ? mix( lo, hi, clamp( -zLo / max( zHi - zLo, 1e-4 ), 0.0, 1.0 ) ) : hi;
+  vec4 c = C0 + CR * th;
+  vec2 uv = c.xy / c.w * 0.5 + 0.5;
+  // A ray that walked the whole 40 m in the picture and met nothing, aimed where the picture shows sky (nothing was drawn
+  // there: the dome sits at the far plane and leaves the depth clear), sees that sky: at infinity the right pixel is
+  // simply where its direction points. (The crowned shoulders mostly look up over the roofs; the cube's boxed sky there
+  // was a smear.)
+  vec2 ui = CR.xy / max( CR.w, 1e-3 ) * 0.5 + 0.5;
+  // Only rays that rise: the picture stops at REV_FAR, so a level ray past it may be meeting a far building, not sky.
+  float sky = ( 1.0 - hit ) * step( 30.0, t - t0 ) * step( 0.12, R.y ) * step( 0.99999, texelFetch( tRevZ, ivec2( clamp( ui, 0.0, 0.9999 ) * vec2( textureSize( tRevZ, 0 ) ) ), 0 ).x );
+  uv = mix( uv, ui, sky );
+  vec2 e = smoothstep( 0.0, 0.05, uv ) * smoothstep( 0.0, 0.05, 1.0 - uv );
+  vec2 du = dFdx( uv ), dv = dFdy( uv ), lim = 4.0 / vec2( textureSize( tRev, 0 ) );
+  vec2 fp = clamp( dot( du, du ) > dot( dv, dv ) ? du : dv, -lim, lim ) * 0.35;
+  vec3 col = 0.5 * ( textureLod( tRev, uv + fp, 0.0 ).rgb + textureLod( tRev, uv - fp, 0.0 ).rgb );
+  col *= min( 1.0, cap / max( max( col.r, col.g ), max( col.b, 1e-4 ) ) );
+  return vec4( col, max( hit * ( 1.0 - smoothstep( 0.5, 1.0, dh ) ), sky ) * fw * e.x * e.y );
+}
 `;
 
 /** How much of the screen's colour the lacquer and the glass take, against the cube's 1 (`?ssrgain=coat,glass` to tune). */
@@ -719,26 +774,48 @@ const SSR_GAIN = ((typeof location !== 'undefined' && new URLSearchParams(locati
 const SSR_NIGHT = { value: 1 };
 /** Strides along the ray (`?ssrsteps=` for timing). */
 const SSR_STEPS = Math.round(+((typeof location !== 'undefined' && new URLSearchParams(location.search).get('ssrsteps')) || 6));
+const REV_Q = typeof location !== 'undefined' ? new URLSearchParams(location.search) : new URLSearchParams();
+/** The street behind the camera (V4): strides along the ray, strength against the cube's 1 (coat, glass), picture size, and how often it is redrawn. `?rev=0` is the before. */
+const REV_STEPS = Math.round(+(REV_Q.get('revsteps') || 7));
+const REV_GAIN = (REV_Q.get('revgain') || '0.5,1').split(',').map(Number);
+const REV_W = Math.round(+(REV_Q.get('revw') || 640)), REV_EVERY = Math.max(1, Math.round(+(REV_Q.get('revevery') || 4)));
+/**
+ * How far the picture reaches (m), and the cars it is drawn for: in view, within this distance of the camera. Its cost is
+ * the town's draw calls (about 130, ~0.012 ms each on the Iris Xe whatever their size; a nearer far plane or a smaller
+ * picture saved little), so it is redrawn every fourth simulated frame (REV_EVERY; +0.44 ms mean on scratch/cars25/gpu.mjs, every frame was +1.79): it keeps the camera it was drawn with, so an older
+ * picture is still true to the world, and only people walking in it are a few frames late.
+ */
+const REV_FAR = +(REV_Q.get('revfar') || 45), REV_REACH = 22;
 /** Give a car material SSR_FN, read once a pixel: by the lacquer where it has one (SSR_COAT), else by the glass's own reflection. */
 function screenMirror(m: THREE.Material): void {
   chain(m, '|ssr', (sh) => {
     Object.assign(sh.uniforms, carSsr, { uSsrNight: SSR_NIGHT });
     let fs = sh.fragmentShader.replace('vec3 envBox(', SSR_FN + 'vec3 envBox(');
     const coat = 'vec3 ccE = getIBLRadiance( geometryViewDir, geometryClearcoatNormal, max( material.clearcoatRoughness, 0.04 ) );';
+    // The street behind the camera (V4) first, then the screen's own picture over it where the ray found one.
     if (fs.includes(coat)) fs = fs.replace(coat, coat + `
       {
-        vec4 ss = carSsr( vEnvW, inverseTransformDirection( reflect( - geometryViewDir, geometryClearcoatNormal ), viewMatrix ), abs( dot( geometryViewDir, geometryClearcoatNormal ) ), length( fwidth( geometryClearcoatNormal ) ), 2.0 );
-        ccE = mix( ccE, ss.rgb * ( envMapIntensity * uSsrNight * SSR_COAT ), ss.a );
+        vec3 ssR = inverseTransformDirection( reflect( - geometryViewDir, geometryClearcoatNormal ), viewMatrix );
+        vec4 rv = carRev( vEnvW, ssR, 2.0 );
+        ccE = mix( ccE, rv.rgb * ( envMapIntensity * uSsrNight * REV_COAT ), rv.a );
+        vec4 ss = carSsr( vEnvW, ssR, abs( dot( geometryViewDir, geometryClearcoatNormal ) ), length( fwidth( geometryClearcoatNormal ) ), 2.0 );
+        ccE = mix( ccE, ss.rgb * ( envMapIntensity * uSsrNight * SSR_COAT ), ss.a );${REV_Q.get('revdbg') ? ' ccE = vec3( rv.a, ss.a, 0.0 ) * 6.0;' : ''}
       }`);
     else fs = fs.replace('#include <lights_fragment_maps>', chunk('lights_fragment_maps', 'RE_IndirectSpecular', 'radiance += getIBLRadiance( geometryViewDir, geometryNormal, material.roughness );', `{
       vec3 gE = getIBLRadiance( geometryViewDir, geometryNormal, material.roughness );
-      vec4 ss = carSsr( vEnvW, inverseTransformDirection( reflect( - geometryViewDir, geometryNormal ), viewMatrix ), abs( dot( geometryViewDir, geometryNormal ) ), length( fwidth( geometryNormal ) ), 0.8 );
+      vec3 ssR = inverseTransformDirection( reflect( - geometryViewDir, geometryNormal ), viewMatrix );
+      vec4 rv = carRev( vEnvW, ssR, 0.8 );
+      gE = mix( gE, rv.rgb * ( envMapIntensity * uSsrNight * REV_GLASS ), rv.a );
+      vec4 ss = carSsr( vEnvW, ssR, abs( dot( geometryViewDir, geometryNormal ) ), length( fwidth( geometryNormal ) ), 0.8 );
       radiance += mix( gE, ss.rgb * ( envMapIntensity * uSsrNight * SSR_GLASS ), ss.a );
     }`));
     if (!fs.includes('carSsr( vEnvW')) console.warn('vehicle.ts: a car material lost its screen reflection (three.js chunk changed?)');
     sh.fragmentShader = `#define SSR_STEPS ${SSR_STEPS}
 #define SSR_GROW ${Math.pow(24 / 0.35, 1 / Math.max(SSR_STEPS - 1, 1)).toFixed(4)}
-#define SSR_COAT ${SSR_GAIN[0].toFixed(3)}\n#define SSR_GLASS ${SSR_GAIN[1].toFixed(3)}\n` + fs;
+#define SSR_COAT ${SSR_GAIN[0].toFixed(3)}\n#define SSR_GLASS ${SSR_GAIN[1].toFixed(3)}
+#define REV_STEPS ${REV_STEPS}
+#define REV_GROW ${Math.pow(40 / 0.3, 1 / Math.max(REV_STEPS - 1, 1)).toFixed(4)}
+#define REV_COAT ${REV_GAIN[0].toFixed(3)}\n#define REV_GLASS ${REV_GAIN[1].toFixed(3)}\n` + fs;
   });
 }
 
@@ -1116,6 +1193,15 @@ export class Vehicles implements VehiclesApi {
   private frame = 0;
   private envRT: THREE.WebGLCubeRenderTarget | null = null;
   private envCam: THREE.CubeCamera | null = null;
+  /** The street behind the camera (V4, see behind()): its picture, the camera it is drawn with, frames since the last, the draws it took. */
+  private revRT: THREE.WebGLRenderTarget | null = null;
+  private readonly revCam = new THREE.PerspectiveCamera(100, 1 / 0.6, 0.3, REV_FAR);
+  private revAge = 99;
+  private revFrame = -1;
+  private revAt = NaN;
+  private revDrawn = NaN;
+  private revDome: THREE.Mesh | null | undefined;
+  revCalls = 0;
   /** -1 before the first capture, 0..5 the face due next, 6 at rest. */
   private envFace = -1;
   private envWait = 0;
@@ -1151,6 +1237,12 @@ export class Vehicles implements VehiclesApi {
       // is the one the background warm-up compiles with the town's. Switching it in at the first capture made three
       // build a new program for the cars in that frame: a 600-800 ms freeze early in every visit at high quality.
       this.envRT.texture.needsPMREMUpdate = true;
+      if (ssrWanted(game.quality.name) && REV_Q.get('rev') !== '0') {
+        const h = Math.round(REV_W * 0.6), z = new THREE.DepthTexture(REV_W, h, THREE.UnsignedIntType);
+        z.minFilter = z.magFilter = THREE.NearestFilter;
+        this.revRT = new THREE.WebGLRenderTarget(REV_W, h, { type: THREE.HalfFloatType, depthTexture: z, generateMipmaps: false });
+        carSsr.tRev.value = this.revRT.texture; carSsr.tRevZ.value = z;
+      }
     }
     sheen(this.glassMat, this.sky, 'glass', 0.04 * k, 0.75 * k, 0.2 * k, 0.44 * k);
     sheen(this.glassTintMat, this.sky, 'glass', 0.04 * k, 0.75 * k, 0.2 * k, 0.44 * k);
@@ -2487,6 +2579,78 @@ export class Vehicles implements VehiclesApi {
     }
     this.envMs = performance.now() - t0;
     if (!first && this.envMs > this.envMax) this.envMax = this.envMs;
+  }
+
+  /**
+   * The street behind the camera (V4, high preset with the screen reflections). A door seen face-on mirrors what is
+   * behind the camera, which the screen never shows, so it kept the cube: one soft picture from one point, boxed, which
+   * in an alley mouth or 30 m down the street is grey. A real door from the pavement shows the shop fronts behind you,
+   * sharp, sliding as you walk. So, each frame a car is near and in view, the town (no cars: the car itself would stand
+   * in the way) is drawn small (REV_W x 0.6 REV_W, 100 degrees high, aimed 15 degrees up) looking back from where the camera's mirror image
+   * stands in that car's near side: the camera moved on past it by twice its distance, turned to face back. Seen from
+   * there the shop fronts lie as the door's reflected rays meet them, so the lacquer and the glass walk their ray
+   * through this picture and its depth (carRev, next to carSsr) as they walk the screen's. It is a true picture of the
+   * world with its own camera, so any car in it (nearer, farther, at a slant) finds its reflection where it should be
+   * and it slides correctly; the target car only decides where the eye is best put. Not past a wall: the eye stops
+   * short of one. People stay in (you see yourself in the door). Rays that leave it fade back to the cube.
+   */
+  behind(cam: THREE.PerspectiveCamera): void {
+    const rt = this.revRT, r = this.game.renderer;
+    carSsr.uRevOn.value = 0;
+    if (!rt || !r || this.envFace < 0) return;
+    cam.updateMatrixWorld();
+    const e = cam.matrixWorld.elements, px = e[12], py = e[13], pz = e[14], fx = -e[8], fy = -e[9], fz = -e[10];
+    const fl = Math.hypot(fx, fz);
+    if (fl < 0.3) return;
+    const hx = fx / fl, hz = fz / fl, tv = Math.tan(cam.fov * Math.PI / 360) + 0.15, th = tv * cam.aspect + 0.15;
+    let best = REV_REACH;
+    for (const list of [this.cars, this.ghosts]) for (const c of list) {
+      const dx = c.x - px, dy = c.y + 0.8 - py, dz = c.z - pz, d = dx * fx + dy * fy + dz * fz;
+      if (d < 0.8 || d > best) continue;
+      if (Math.abs(dx * e[0] + dy * e[1] + dz * e[2]) > d * th + 2.5 || Math.abs(dx * e[4] + dy * e[5] + dz * e[6]) > d * tv + 1.5) continue;
+      best = d;
+    }
+    if (best >= REV_REACH) { this.revAge = 99; return; }
+    carSsr.uRevOn.value = 1;
+    // Redrawn every REV_EVERY-th simulated frame; at once for a camera that moved while the game is frozen (a test's view)
+    // or without a frame at all; never twice for one moment: a second draw of the same frame (photo mode,
+    // tools/lead/flipcheck.mjs) shows the same picture.
+    const f = this.game.frame, at = px + 7 * py + 13 * pz + 101 * fx + 103 * fy + 107 * fz;
+    const fresh = f !== this.revFrame, moved = at !== this.revAt;
+    this.revFrame = f; this.revAt = at;
+    if (fresh ? ++this.revAge < REV_EVERY && !(this.game.frozen && at !== this.revDrawn) : !moved && this.revAge < 99) return;
+    this.revDrawn = at;
+    // The mirror plane: the near side of that car, across the camera's level heading. The eye goes twice as far, unless a wall is nearer.
+    const D = Math.max(0.8, best * fl - 0.9), wall = this.game.col.raycast(px, py, pz, hx, 0, hz, 2 * D + 1);
+    const K = Math.max(D, Math.min(2 * D, wall - 0.4)), rc = this.revCam;
+    rc.position.set(px + hx * K, py, pz + hz * K);
+    // Turned back, and tilted up from the mirrored pitch: the doors' rays run from about 30 degrees down (the sills, to the
+    // pavement) to 60 up (the crowned shoulders, over the roofs).
+    rc.lookAt(rc.position.x - fx, py + 0.5 * fy + 0.3 * fl, rc.position.z - fz);
+    const fov = Math.min(105, Math.max(100, cam.fov * 1.4));
+    if (rc.fov !== fov) { rc.fov = fov; rc.updateProjectionMatrix(); }
+    rc.updateMatrixWorld();
+    const hidden = this.envHidden;
+    hidden.length = 0;
+    for (const b of this.batchList) for (const st of b.sets) { for (const m of st.body) this.envHide(m); this.envHide(st.wheels); }
+    this.envHide(this.glow.mesh); this.envHide(this.pool.mesh); this.envHide(this.shadow.mesh);
+    this.envHide(this.marks.mesh); this.envHide(this.smoke.mesh);
+    const prev = r.getRenderTarget(), auto = r.shadowMap.autoUpdate, clear = r.autoClear, calls = r.info.render.calls;
+    r.shadowMap.autoUpdate = false; r.autoClear = true;
+    r.setRenderTarget(rt);
+    r.render(this.game.scene, rc);
+    r.setRenderTarget(prev);
+    r.shadowMap.autoUpdate = auto; r.autoClear = clear;
+    this.revCalls = r.info.render.calls - calls;
+    for (const o of hidden) o.visible = true;
+    hidden.length = 0;
+    // The sky dome sets the haze colour from the camera drawing it, and the scene's first draws use the last one set: put
+    // back the real camera's, or the town would take on the haze of the view behind it.
+    const dome = this.revDome ??= this.game.scene.getObjectByName('sky') as THREE.Mesh | undefined ?? null;
+    dome?.onBeforeRender(r, this.game.scene, cam, dome.geometry, dome.material as THREE.Material, null as unknown as THREE.Group);
+    carSsr.uRevVP.value.multiplyMatrices(rc.projectionMatrix, rc.matrixWorldInverse);
+    carSsr.uRevNF.value.set(rc.near, rc.far);
+    this.revAge = 0;
   }
 
   /**

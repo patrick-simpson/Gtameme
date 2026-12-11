@@ -72,6 +72,16 @@ export const carSsr = {
   uSsrVP: { value: new THREE.Matrix4() },
   /** 0 until the first copy exists, and while the scene is drawn without post (the copy would be stale). */
   uSsrOn: { value: 0 },
+  /**
+   * V4: the street behind the camera (ent/vehicle.ts behind()): a small picture of the town drawn looking back from the
+   * mirror image of the camera across the nearest car in view, its colour (tRev, linear) and depth (tRevZ), the camera
+   * it was drawn with (uRevVP; near and far in uRevNF), and whether there is one this frame (uRevOn).
+   */
+  tRev: { value: null as THREE.Texture | null },
+  tRevZ: { value: null as THREE.Texture | null },
+  uRevVP: { value: new THREE.Matrix4() },
+  uRevNF: { value: new THREE.Vector2(0.3, 90) },
+  uRevOn: { value: 0 },
 };
 /** Whether this visit's cars reflect the screen: the high preset, unless `?ssr=0`. */
 export function ssrWanted(quality: string): boolean {
@@ -584,6 +594,10 @@ export class Post {
     carSsr.tSsr.value = ssr ? this.sceneRT.texture : null;
     carSsr.tSsrZ.value = ssr ? this.aoA.texture : null;
     carSsr.uSsrOn.value = ssr ? 1 : 0;
+    // The street behind the camera, for doors seen face-on (high; drawn before the scene, from this frame's camera). It
+    // goes when the governor turns the occlusion off, as the screen reflections do.
+    if (this.ssr && this.aoOn) g.vehicles?.behind(cam);
+    else carSsr.uRevOn.value = 0;
     r.setRenderTarget(this.sceneRT);
     r.render(g.scene, cam);
     if (this.ssr) carSsr.uSsrVP.value.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
@@ -679,7 +693,7 @@ export class Post {
     this.sceneRT.dispose();
     this.aoA.dispose();
     this.aoB.dispose();
-    if (this.ssr) { carSsr.tSsr.value = carSsr.tSsrZ.value = null; carSsr.uSsrOn.value = 0; }
+    if (this.ssr) { carSsr.tSsr.value = carSsr.tSsrZ.value = null; carSsr.uSsrOn.value = 0; carSsr.uRevOn.value = 0; }
     for (const m of this.mips) m.dispose();
     for (const m of [this.aoMat, this.blurMat, this.brightMat, this.downMat, this.upMat, this.compMat]) m.dispose();
     this.photoMat?.dispose();

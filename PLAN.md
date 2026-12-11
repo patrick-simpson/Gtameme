@@ -41,6 +41,62 @@ the "Room 404" door, typed cheat words, the pun shop signs, the WDOOF billboard.
 Still owed: the pause-menu stat "Mistakes made: 0*" belongs to the M4 menu (the M1
 pause card shows it already).
 
+### Open items, V4: car doors mirror the street too: Dec 11, ET
+
+Builder. Files: `src/ent/vehicle.ts` (Vehicles.behind(), carRev next to carSsr, the coat and glass hooks), `src/core/post.ts`
+(five shared uniforms in carSsr; behind() called before the scene is drawn), `src/core/game.ts` (one line). High preset only, and
+only while the occlusion pass is on (the governor sheds it with the SSR); medium, low and phones unchanged.
+- Found: at U5's test spot the camera's back was to the beach, so the "soft cube" there was half right. On a street with shops
+  on both sides the cube was plain wrong: its parallax box is measured by rays from ONE point, and a player standing in an alley
+  mouth or near a tree gets a 6 m box round himself with the car outside it (clamped in), so every flank read flat grey with a
+  smear (scratch/cars25/beforeB_summer/behind.png, envdbgB). Re-placing that one box (option c) would stay this fragile.
+- How (option a, a reverse view): each frame a car is in view within 22 m, the town is drawn small (640x384, 100 degrees high,
+  aimed 15 degrees up, 45 m far) looking BACK from the camera's mirror image across that car's near side (camera moved on past
+  it by twice its distance, stopping short of a wall), with no cars in it (the car would stand in the way); people stay (you
+  see yourself in the door). Its colour and depth go to the car lacquer and glass, which walk their reflected ray through it
+  as U5 walks the screen: 7 strides 0.3 -> 40 m, a hit needs an open stride first, 4 bisections and a secant, a two-tap
+  footprint, held under 2x white (coat) / 0.8x (glass). A ray that walks the whole 40 m without a hit and rises where the
+  picture shows sky takes that sky (the dome is in the picture; the boxed cube's sky over the shoulders was a smear). It is a
+  true picture with its own camera, so every car in view (nearer, farther, at a slant) finds its reflection where it should
+  and it slides as you walk; the target car only decides where the eye goes. Order: cube, then this, then U5's SSR over it.
+  Face-on it is weighted by three's own clearcoat Fresnel (a few percent), so mid-blue paint in sun shows it faintly and black
+  or dark grey paint clearly, as real cars do. The dome's haze colour is re-set for the real camera after the draw.
+- Options weighed: (b) per-car cubes for the nearest cars, one face a frame, cost a face (~4 ms CPU here) every frame and are
+  still a boxed point probe; (c) see above. (a) was the only one that is right in alleys, at slants and at night.
+- Cost (scratch/cars25/gpu.mjs = U5's harness, now the MEAN of 40 frames so a picture drawn every few frames counts in full;
+  1920x1080, twelve parked cars, 3 interleaved boots): drawn every frame +1.79 ms (13.90 [13.87-13.92] -> 15.69 [15.61-15.73]).
+  Split (scratch/cars25/revprof.mjs, the reverse draw alone, GPU timer): ~2.1 ms, 127 draws, 592k triangles; it is per draw
+  (~0.012 ms each whatever the size: ground 0.71 ms over 53 draws, buildings 0.26, christmas 0.25); a 25 m far plane and a
+  384-wide picture saved ~0 and 0.36. The walk in the car shaders is ~0.2. So it is redrawn every FOURTH simulated frame
+  (REV_EVERY; it keeps its own camera, so an older picture is still true to the world and nothing swims; never twice for one
+  moment, so photo mode and flipcheck see one picture; redrawn at once for a camera moved while the game is frozen, i.e. test
+  views): off 14.25 [14.17-14.31] -> 14.68 [14.57-14.86], +0.43 ms mean on the shipped code (street +0.30, close +0.56; an
+  earlier run of the same code +0.44 [14.17 -> 14.61]; a third had one noisy round, +0.69; pooled over the last six rounds
+  +0.56); every 3rd measured +0.63, every 5th +0.34 (`?revevery=N`). (An earlier +0.48
+  for every 3rd counted redraws by render() call, and the harness's idle frames between timed steps took some of them: not
+  honest, replaced.) Draw calls: +137 on a frame that draws it (344 -> 481), about +34 a frame on average; none when no car is
+  near and in view.
+- Switches: `?rev=0` (the before), `?revevery=N`, `?revsteps=N`, `?revw=N`, `?revfar=M`, `?revgain=coat,glass`, `?revdbg=1`
+  (with `?envdbg=1`: red where the reverse view hit, green where SSR did).
+- Seen (scratch/cars25/, before | after; F_* = U5's sign street with the cars at the far kerb, D_* = downtown, U_* = U5's own
+  spot): cmp_bolt_side(_zoom): the black Bolt's doors carry the wooden shopfront, its windows, the kerb and the pavement
+  joints, the teal awning squeezed along the shoulder; cmp_cmax_side(_zoom): the striped shopfront on the C-Max's rear door;
+  cmp_night_bolt_side(_zoom): lit shop windows as warm panes in the door (was an orange smear); cmp_walk: four steps along
+  the pavement, the shopfront slides along the flank and onto the front wing; cmp_pave, cmp_door: the blue sedan, faint in
+  sun as it should be; cmp_downtown_*: dark office glass in the doors instead of the cube's orange smear; cmp_u5_*: U5's views
+  barely change.
+- Artefacts: the sill's lowest strip looks steeply down past the picture and keeps the cube; a car seen at the screen's edge
+  (rays wider than the picture) keeps the cube; people in the picture lag two frames; a car's occupants float in the picture
+  (their cars are hidden) but sit behind the door, so no ray finds them; on a mid-blue door in sun the reflection is subtle.
+- Tests (scratch/cars25/tests.log): tools/fire/*.mjs (8) --noshots, fx/effects, fuel, touch/overlap, voices/play ALL PASS (fuel
+  once threw "Failed to set currentTime on Animation" after its can checks, a UI animation; passed on the re-run); 14 kinds
+  load at high and q=low; scratch/cars25/glwarn.mjs 0 WebGL warnings at high and aa=fxaa; tools/lead/flipcheck.mjs --q high
+  bad 0 of 106 (it draws without AA, so the reverse view is ON there; a first cadence by render() call gave 14-31 pixel-only
+  bads, fixed by keying redraws to the simulated frame); boots errors [] at q=high, q=low, mainland (bridge=8&stage=4&q=medium),
+  --mobile and q=high&aa=fxaa; tsc clean.
+Owed: per-draw cost is the limit (a draw list just for the reverse view, e.g. buildings + ground only, would let it be drawn
+oftener); occupants could be hidden too; the sill strip and screen-edge cars keep the cube; glass is weighted like U5's.
+
 ### Open items, V3b: the street detail costs less: Dec 11, ET
 
 Builder. Result: NOT shipped, nothing to win. File: `src/world/urbanDetail.ts` gains a header note only (no shader change),
