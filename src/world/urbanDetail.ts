@@ -18,6 +18,12 @@
 // so the branch is real), cell decisions from one sine-free hash per cell, a repair patch's edges worked out only in
 // the one block in eleven that has one, a wall's along-the-wall coordinate from the vertex shader (it is linear on a
 // face), rain streaks only inside 140 m.
+// Open items V3b (Dec 11): V3's one-pass loop (urbanModelHook's room) was tried on every per-pixel block here and the
+// tower's room (scratch/v3b, GPU timer A/B at high and on phones, pixel diffs) and none is kept. The aggregate, the
+// cracks and the rain streaks (explicit-gradient reads) went soft inside a real branch: the Iris Xe filtered the read
+// isotropically (U3b's blur); flattened, as now, it is read as a plain anisotropic fetch. The rooms behind the facade
+// glass and the tower's were SLOWER as loops (+0.15-0.25 ms: those ifs are real branches already). The repair patch,
+// slab detail, relief and the phones' rooms measured nothing either way (inside the boot-to-boot spread).
 //
 // Phones (low, Lambert): urbanLowHook. One fetch of a 256^2 sheet baked here at load from the same file (phoneSheet):
 //   R macro tone, G dark lines (tar-sealed cracks and the seams round repair patches), B the patches, A stains;

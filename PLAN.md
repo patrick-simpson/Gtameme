@@ -41,6 +41,34 @@ the "Room 404" door, typed cheat words, the pun shop signs, the WDOOF billboard.
 Still owed: the pause-menu stat "Mistakes made: 0*" belongs to the M4 menu (the M1
 pause card shows it already).
 
+### Open items, V3b: the street detail costs less: Dec 11, ET
+
+Builder. Result: NOT shipped, nothing to win. File: `src/world/urbanDetail.ts` gains a header note only (no shader change),
+so no one tries it again. V3's one-pass loop (`for ( int k = 0; k < int( cond ); k++ )`, a real branch on ANGLE/D3D) was
+tried on every per-pixel block of urbanHook (ground: aggregate, repair patch, cracks, slabs, relief; walls: rain streaks,
+rooms), urbanLowHook (phones' rooms) and the SpeedScan tower's rooms, then each kept or dropped on GPU time and pixels.
+- Look: the aggregate, the cracks and the streaks read the sheet with explicit gradients. Inside a real branch the Iris Xe
+  filtered those reads isotropically: the road grain went visibly soft (3x crop, the U3b blur; 4% of asphalt pixels >8
+  levels). Flattened, as they are, FXC reads them as plain anisotropic fetches. So those three must stay ifs.
+- Time (EXT_disjoint_timer_query, scratch/v3b/gpu.mjs, interleaved boots, median of 40 frames, 1920x1080 high, 3 rounds,
+  ms, HEAD / variant): rooms behind the facade glass as a loop made things SLOWER: downtown 17.85 / 18.09, asphalt close
+  17.03 / 17.21, night 19.07 / 19.24, tower 18.02 / 18.16 (those ifs are real branches already; the loop costs). All
+  loops incl. the tower's: asphalt 16.94 / 17.11, tower 17.95 / 18.14. The repair patch alone looked like -0.5 ms on Main
+  St (17.17 / 16.63) but a confirming run showed Main St and night bimodal for HEAD itself (16.54-17.06, 17.89-19.13:
+  traffic in view), and there patch-only was HEAD 17.80 / 17.85 downtown, 16.99 / 16.97 asphalt, 18.70 / 18.69 night,
+  18.04 / 18.03 tower, 16.73 / 16.90 Main St, 15.35 / 15.33 mill: nothing. Phones (q=low --mobile, 3 rounds; HEAD / patch
+  / patch + phones' room loop): 2.95 / 2.93 / 2.94 downtown, 2.95 / 2.92 / 2.96 asphalt, 3.20 / 3.18 / 3.19 tower,
+  3.44 / 3.45 / 3.43 Main St, 4.24 / 4.24 / 4.25 mill: nothing.
+- Why V3 won and this does not (inferred from the timings; FXC's choice is not visible in ANGLE's HLSL, which writes plain
+  ifs everywhere): the Main St models' room was flattened (V3 timed the never-taken branch at full cost); here the big
+  blocks (rooms) are evidently real branches already, and the small ones cost little either way.
+- Pixels (the fetch-free loops, scratch/v3b/before, before2 = HEAD's noise floor, cur): 11 views at high incl. wall, walk,
+  rain, dusk, towernight; >8 levels where HEAD is still: asphalt 0.002%, wall 0.005%, tower 0.03%, mill 0; the rest are
+  people and cars (cmp_cur_*.png).
+Tests (shipped file): fire/*.mjs (8) --noshots, fx/effects, touch/overlap ALL PASS; boots errors [] at high, q=low,
+mainland medium, --mobile; tsc clean (scratch/v3b/tests.log, t/). Street detail stays at U3's cost (~+0.5 ms high downtown,
++0.22 low). What could still buy it back is less code (U3's owed list), not branches.
+
 ### Open items, V3: Main Street windows cost less: Dec 11, ET
 
 Builder. File: `src/world/urbanDetail.ts` (urbanModelHook only: two `if`s became one-pass loops). Nothing else changed: same maths,
