@@ -41,6 +41,46 @@ the "Room 404" door, typed cheat words, the pun shop signs, the WDOOF billboard.
 Still owed: the pause-menu stat "Mistakes made: 0*" belongs to the M4 menu (the M1
 pause card shows it already).
 
+### Open items, V2: cars all the way down the street: Dec 11, ET
+
+Builder. Files: `src/sim/farTraffic.ts` (new), `sim/traffic.ts` (onFar, seatFrom, kindFor takes an rng), `sim/ambient.ts` (owns it),
+`ent/vehicle.ts` (farSource / farPut), `world/progress.ts` (hands its kerb list over). No models, no protocol change, no network.
+- What it is: drawn-only cars past the simulated ring, in the vehicle code's own instanced sets at the far level of their kind
+  (same meshes, paint, lamps and draw calls as a real car at that distance, after each set's shadow-casting head, so no shadow
+  cost). Moving cars run on chains, streets joined end to end where one carries straight on into the next with the same lanes
+  (132 chains on the full map: Main St end to end, the island avenues, the Thruway), laid out from the shared signal clock and
+  fixed seeds (every browser in a town sees about the same, nothing sent), then driven simply: follow the car ahead in the lane,
+  stop at red lights (the same signal states the real drivers see), shrink away over 8 m into the junction at a chain's end and
+  come back at its start. Kinds from the traffic's own kindFor (U9's taxi and Bolt shares), visitor paints in summer/fall, fewer
+  at night (as the real traffic's 0.45). Closed streets carry none (rebuilt when a stage or the bridge opens). Kerb cars past the
+  parking radius are progress.ts's own places, kinds and paints (only where its share parks one and the street is open).
+- Handover: a far car driving into the ring (184 m from a player) becomes a real car where it is, kind, paint and speed
+  (Traffic.seatFrom; when the budget is spent an out-of-sight real car 70 m+ away makes room, none for 12 s after a host takeover);
+  refused ones shrink away over 172-184 m (0-7 in a minute of play). A real car driving out of the ring (the 185 m removal)
+  becomes a far car where it was (onFar), taking the place of any far car within 14 m of its lane. Kerb cars: far where no real
+  one stands, from 285 m (progress.ts parks within 300). Not on the bridge deck (the traffic keeps its own cars there): far
+  cars there shrink at the ring. A guest does no handover (far cars shrink at its ring).
+- Hidden by the buildings: a 4 m grid of the mainland's lots (each pulled in 3 m) and a ray test every few frames per car;
+  measured Main St: 288 far cars drawn without it, 54 with, and the street pictures did not lose a visible car.
+- Ranges: high 700 m moving and kerbs, medium 520 both, low 330 moving only (`?far=0` off; `?farx=nokerb,nomove,noocc` probes).
+  Drawn on the views (high/medium/low): Main St 54/41/6, island avenue 104/75/16, bridge approach 31. Night lamps: head and tail
+  halos held at half strength past the 250 m where a real car's fade out (cheap, same draw call).
+Cost (1920x1080, Iris Xe): GPU timer (scratch/far23/gpu.mjs, 3 interleaved rounds, median of 40 frames): Main St 15.54 ->
+15.79 (+0.25), Main St the other way 15.02 -> 15.15, island avenue 13.78 -> 14.19 (+0.41, no lots there to hide cars); step
++0.1-0.2 ms; draw calls +0..+3 (537 -> 540). Without the buildings test it was +0.62 / +0.82 / +0.37. rafprobe mainst, real
+loop, 3 interleaved rounds: standing avg 21.3/21.3/21.4 -> 22.1/21.9/21.5 ms, moving 26.5/26.7/26.4 -> 26.1/25.9/26.2 (noise).
+update() ~0.1-0.2 ms. flipcheck bad:0 (106 checks; far cars write the already-registered buffers).
+Pictures scratch/far23/: before_/after_ mainst, mainst_night, mainst_back, bridge, bridge_night, island_ave (before = `far=0`),
+cmp_*.png (crops stacked: before over after), after_walk0..7 / after_walkstrip_close.png (walking up Main St, 0.5 s apart: the
+cars at the ring's edge carry on frame to frame), medium_/low_ mainst and island_ave.
+Tests: fire/*.mjs (8) --noshots, fuel/fuel, traffic/bridge, net/story --only=town ALL PASS; net/traffic failed once ("the new host
+took the wheel": 9 of 13 kept, the far handover was taking the adopted cars to make room) -> farHold, then ALL PASS; touch/overlap
+failed once on the 667x375 Molotov throw (U9's flake) and passed alone; boots errors [] at high, q=low, mainland medium, --mobile;
+tsc clean.
+Owed / risky: far cars do not give way at stop signs or roundabouts (chains end at roundabouts); island has no buildings test
+(+0.41 ms on a long avenue); a guest's far cars ignore the other players' rings; cars on the deck fade at the ring instead of
+handing over.
+
 ### Open items, V1: the flaky fire test and the floating bench: Dec 11, ET
 
 Builder. Files: `tools/fire/props.mjs`, `tools/world/ghostprobe.js` (no game code changed).

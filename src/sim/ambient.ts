@@ -9,10 +9,13 @@
 import type { Game } from '../core/game';
 import { Peds, type Mover } from './peds';
 import { Traffic } from './traffic';
+import { FarTraffic } from './farTraffic';
 
 export class Ambient {
   readonly peds: Peds;
   readonly traffic: Traffic;
+  /** Open items V2: drawn-only cars past the simulated ring, down the long streets and at the kerbs. */
+  readonly far: FarTraffic;
   /** Cost of update() in milliseconds: last, slowest, and a running total for averaging. */
   readonly stats = { ms: 0, max: 0, sum: 0, n: 0 };
 
@@ -25,6 +28,7 @@ export class Ambient {
     this.traffic = new Traffic(game);
     // The driver of a car that has been hit and stopped gets out and runs.
     this.traffic.onBail = (v, x, z) => this.peds.spawnDriver(v, x, z);
+    this.far = new FarTraffic(game, this.traffic);
     // A crash is heard down the block.
     game.on('impact', (e) => { if (e.speed > 6) this.peds.alarm(e.x, e.z, Math.min(26, 10 + e.speed)); });
   }
@@ -69,6 +73,7 @@ export class Ambient {
     // Fun queue 2, item 30: a named townsperson crossing a road is a pedestrian to the drivers too.
     g.todo?.townsfolk.roads(this.peds.road);
     this.traffic.update(dt, this.peds.road, jumped);
+    this.far.update(dt);
 
     const s = this.stats, ms = performance.now() - t0;
     s.ms = ms; s.sum += ms; s.n++;

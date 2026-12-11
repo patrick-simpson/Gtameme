@@ -15,7 +15,7 @@
 import type { Game } from '../core/game';
 import type { Vehicle } from '../core/api';
 import { RNG, TAU, clamp } from '../core/util';
-import { RAMPS, type District, type RoadEdge, type RoadNode } from '../world/plan';
+import { RAMPS, setGroundHint, streetSurface, type District, type RoadEdge, type RoadNode } from '../world/plan';
 import { SPECS, commonKind, type VehicleKind } from '../ent/vehicleSpecs';
 import { MAIN_SPLIT_Z } from '../world/mainland';
 import { season } from '../world/season';
@@ -136,6 +136,10 @@ export class Traffic {
   readonly drivers: Driver[] = [];
   /** Counters for the soak test: lights run, AI-on-AI knocks, cars given up on. */
   readonly stats = { redRuns: 0, aiHits: 0, removedStuck: 0, bails: 0, panics: 0, passes: 0, honks: 0, swerves: 0, note: '' };
+  /** Open items V2: a car is leaving the simulated ring (sim/farTraffic.ts takes it over as a far car where it is). */
+  onFar: ((v: Vehicle) => void) | null = null;
+  /** Why seatFrom() said no, for the tests: a car in the way, the budget spent with nobody out of sight, no lane. */
+  readonly farWhy = { near: 0, full: 0, place: 0 };
   /** A hit driver has stopped and got out: (the car, where they stand). Ambient points this at the pedestrians. */
   onBail: ((v: Vehicle, x: number, z: number) => void) | null = null;
 
@@ -267,6 +271,7 @@ export class Traffic {
       this.peds = all;
     }
     this.frame++;
+    if (this.farHold > 0) this.farHold -= dt;
     this.look();
     this.own.jumped = jumped;
     const anchors = this.anchors;
@@ -320,6 +325,8 @@ export class Traffic {
           const hopeless = (d.jams > 2 || d.still > 30 || d.halt > 45) && this.unseen(v.x, v.z, 45, 110);
           if (far || hopeless) {
             if (hopeless && !far) this.stats.removedStuck++;
+            // Driving on out of the ring: the far traffic (farTraffic.ts) carries on from where it is, so it does not vanish.
+            else if (this.onFar && v.driver === 'ai' && !v.sunk) this.onFar(v);
             a.n--;
             this.release(d); g.vehicles.remove(v); v = null; active--;
           }
@@ -558,8 +565,52 @@ export class Traffic {
     return true;
   }
 
+  /**
+   * Open items V2: a far car (sim/farTraffic.ts) is driving into the ring round this player. A real car where it is, with its
+   * kind, paint and speed, when there is a driver free or one out of everybody's sight to take (as balance() does). y: the road
+   * it is on (an overpass), for the ground probe. False when it cannot be had: the far car then fades out instead.
+   */
+  seatFrom(kind: VehicleKind, color: number, x: number, y: number, z: number, h: number, speed: number): boolean {
+    if (this.guest) return false;
+    const g = this.game;
+    // Something in its lane close ahead or behind (a kerb car beside it is no matter).
+    const fx = Math.sin(h), fz = Math.cos(h);
+    for (const o of g.vehicles.list) {
+      const ox = o.x - x, oz = o.z - z;
+      if (Math.abs(ox * fx + oz * fz) < 8 + o.hl && Math.abs(-ox * fz + oz * fx) < 2.3) { this.farWhy.near++; return false; }
+    }
+    let free: Driver | null = null;
+    for (const d of this.drivers) if (!d.v) { free = d; break; }
+    if (!free || this.active() >= this.target()) {
+      if (this.farHold > 0) { this.farWhy.full++; return false; }
+      // Full: the one farthest from everybody that nobody can see makes room.
+      let worst: Driver | null = null, wd = 70 * 70;
+      for (const d of this.drivers) {
+        const v = d.v;
+        if (!v || this.onDeck(d) || !this.unseen(v.x, v.z, 70, 200)) continue;
+        let d2 = Infinity;
+        for (const a of this.anchors) d2 = Math.min(d2, (v.x - a.x) ** 2 + (v.z - a.z) ** 2);
+        if (d2 > wd) { wd = d2; worst = d; }
+      }
+      if (!worst) { this.farWhy.full++; return false; }
+      const v = worst.v!;
+      this.release(worst); g.vehicles.remove(v);
+    }
+    const S = z < MAIN_SPLIT_Z ? streetSurface() : null;
+    if (S) setGroundHint(y + 0.3);
+    const v = g.vehicles.spawn(kind, x, z, h, color);
+    if (S) setGroundHint();
+    v.vx = Math.sin(h) * speed; v.vz = Math.cos(h) * speed;
+    const w = this.newWid();
+    this.widUsed[w] = 0;
+    if (!this.adopt(v, w, false)) { g.vehicles.remove(v); this.farWhy.place++; return false; }
+    return true;
+  }
+
   /** Back from showing somebody else's traffic to driving this browser's own. */
-  resume(): void { this.guest = false; }
+  resume(): void { this.guest = false; this.farHold = 12; }
+  /** Seconds after taking a town's traffic over (resume()) when seatFrom() takes nobody's car to make room: they are the town's. */
+  private farHold = 0;
 
   fresh(d: Driver): void {
     d.near.length = 0; d.nearT = 0;
@@ -619,8 +670,8 @@ export class Traffic {
     if (d.lane > n - 1) d.lane = n - 1;
   }
 
-  kindFor(district: District | null, avenue: boolean, mainland = false): VehicleKind {
-    const rng = this.rng, r = rng.next();
+  kindFor(district: District | null, avenue: boolean, mainland = false, rng: RNG = this.rng): VehicleKind {
+    const r = rng.next();
     // (No random buses any more: the Harbor Line's three routes run to a timetable, sim/bus.ts.)
     void avenue;
     // Tepid Falls is a mill town, not a city: a cab now and then downtown (its rank stands on Main St), hardly any

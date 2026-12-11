@@ -26,6 +26,7 @@ import * as THREE from 'three';
 import type { Game } from '../core/game';
 import type { Box, Prop } from './collide';
 import { Batch } from './batch';
+import { farKerbs } from '../sim/farTraffic';
 import type { Vehicle } from '../core/api';
 import { RNG, money } from '../core/util';
 import { commonKind, type VehicleKind } from '../ent/vehicleSpecs';
@@ -468,6 +469,8 @@ export class ProgressWorks {
       if (cabs.has(s)) { kind = 'taxi'; roll = 0; tint = 0; }
       this.parked.push({ x: s.x, z: s.z, h: s.h, kind, tint, edge: (sg ?? plan).nearestEdge(s.x, s.z).edge.id, v: null, roll });
     }
+    // Open items V2: the same places, kinds and paints are drawn past the parking radius (sim/farTraffic.ts).
+    farKerbs.list = this.parked; farKerbs.edges = (sg ?? plan).edges;
   }
 
   /** Park cars within sight of the player on streets that are open, and take away the untouched ones left far behind. */
@@ -617,6 +620,7 @@ export class ProgressWorks {
     // The town's box stands only once the bridge is done: until then there is nothing there to walk into.
     this.boxes[1].post.alive = progress.complete;
 
+    farKerbs.share = progress.mine ? MAINLAND_TOWN_SHARE : MAINLAND_SHARE * game.quality.density;
     this.parkT -= dt;
     if (this.parkT <= 0) { this.parkT = 0.35; if (pl.z < -560 || this.parked.some((s) => s.v)) this.parking(); }
 

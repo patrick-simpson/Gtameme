@@ -97,9 +97,17 @@ export const carHooks: {
   pose: ((c: Vehicle, q: THREE.Quaternion, p: THREE.Vector3, qw: THREE.Quaternion, pw: THREE.Vector3) => void) | null;
 } = { step: null, pose: null };
 const _col = new THREE.Color();
+/** Scratch for Vehicles.farPut: a matrix, a scale, and the last paint converted (most far cars share a few paints). */
+const _fm = new Float32Array(16), _fs = new THREE.Vector3(), _fc = new Float32Array(3);
+let _fcHex = -1;
+/**
+ * Draws one far car (Vehicles.farPut): kind, pose (road point under its middle, heading, pitch, roll), size 0..1, paint,
+ * lamps (1 lit, 2 braking, 4 driven). True when it was in range and view.
+ */
+export type FarPut = (kind: VehicleKind, x: number, y: number, z: number, h: number, pitch: number, roll: number, k: number, color: number, lamp: number) => boolean;
 const _cullCam = new THREE.PerspectiveCamera(), _pv = new THREE.Matrix4(), _frustum = new THREE.Frustum(), _sphere = new THREE.Sphere();
 /** The sun's shadow box is 130 m across and follows the camera's focus; cars within this of the focus are drawn into it. */
-const SHADOW_R2 = 95 * 95, WHEEL_R2 = 320 * 320;
+const SHADOW_R2 = 95 * 95, WHEEL_R2 = 320 * 320, FAR_WHEEL_R2 = 240 * 240;
 
 /** Blender models swap to their simpler level past LOD_OUT and back inside LOD_IN; the gap stops a car at the line flickering. */
 const LOD_IN2 = 58 * 58, LOD_OUT2 = 64 * 64;
@@ -1018,6 +1026,17 @@ export class Vehicles implements VehiclesApi {
   onSharedHit: ((b: Vehicle, cvx: number, cvz: number, rx: number, rz: number) => void) | null = null;
   /** The same array as `ghosts`, for whoever draws what a car gives off (fx/particles.ts): a ghost steams and smokes like any other. */
   readonly ghostList: readonly Vehicle[] = this.ghosts;
+  /**
+   * Open items V2: cars drawn and nothing else (sim/farTraffic.ts: traffic and kerb cars beyond the simulated ones). Called
+   * once per sync() with farPut, after the real cars, so they go in at the far level of their kind, in the same draw calls,
+   * after every set's shadow-casting head (they cast no shadow; far cars are past the shadow range anyway).
+   */
+  farSource: ((put: FarPut) => void) | null = null;
+  /** How many far cars the last sync() drew (within range and view). */
+  farDrawn = 0;
+  private fCam = new THREE.Vector3();
+  private fFar2 = 0;
+  private fBrake = 0;
   /** `cars` then `ghosts`, rebuilt for sync() while there are ghosts. */
   private drawn: Car[] = [];
   /** The same array as `cars`, seen through the public interface. */
@@ -2804,6 +2823,8 @@ export class Vehicles implements VehiclesApi {
     }
     if (pass === 0) for (const b of this.batchList) for (const s of b.sets) { s.near = s.n; s.nwNear = s.nw; }
     }
+    this.farDrawn = 0;
+    if (this.farSource) { this.fCam.copy(cam); this.fFar2 = far2; this.fBrake = brakeLit; this.farSource(this.farPut); }
 
     for (const b of this.batchList) for (const s of b.sets) {
       const on = s.n > 0;
@@ -2822,6 +2843,79 @@ export class Vehicles implements VehiclesApi {
     }
     glow.flush(); pool.flush(); shadow.flush();
   }
+
+  /**
+   * One far car (sim/farTraffic.ts) into its kind's far set: pose (x, y, z the road under its middle, heading, pitch, roll),
+   * a size k (1, less while it fades in or out), paint, and lamps: 1 lit, 2 braking, 4 somebody at the wheel. False when it
+   * is out of range or out of view and nothing was drawn.
+   */
+  private readonly farPut: FarPut = (kind, x, y, z, h, pitch, roll, k, color, lamp) => {
+    const cam = this.fCam, dx = cam.x - x, dy = cam.y - y, dz = cam.z - z, d3 = dx * dx + dy * dy + dz * dz;
+    if (d3 > this.fFar2 || k < 0.02) return false;
+    const sp = SPECS[kind];
+    _sphere.center.set(x, y + 1, z); _sphere.radius = sp.length * 0.5 + 1.5;
+    if (!_frustum.intersectsSphere(_sphere)) return false;
+    const b = this.batch(kind), s = b.sets[b.pick[2]];
+    if (s.n >= s.cap) this.growSet(s);
+    const i = s.n++;
+    let dirty = s.dirty;
+    _e.set(-pitch, h, roll);
+    _q.setFromEuler(_e);
+    _p.set(x, y, z); _fs.set(k, k, k);
+    _m.compose(_p, _q, _fs);
+    _m.toArray(_fm);
+    if (put(s.mats, i * 16, _fm, 16)) dirty |= D_MAT;
+    if (color !== _fcHex) { _col.setHex(color); _fcHex = color; _fc[0] = _col.r; _fc[1] = _col.g; _fc[2] = _col.b; }
+    if (put3(s.cols, i * 3, _fc[0], _fc[1], _fc[2])) dirty |= D_COL;
+    if (put1(s.dirt, i, 0.22)) dirty |= D_DIRT;
+    if (s.dmg && s.dmh) {
+      const a = put4(s.dmg, i * 4, 0, 0, 0, 0);
+      if (put4(s.dmh, i * 4, 0, 0, 0, 0) || a) dirty |= D_DMG;
+    }
+    if (s.lamps && s.lamps2) {
+      const lit = (lamp & 1) !== 0, brk = (lamp & 2) !== 0, bl = this.fBrake;
+      if (put4(s.lamps, i * 4, lit ? 2.8 : 0, b.sections ? (lit ? 1.1 : 0) : brk ? bl : lit ? 0.9 : 0, brk ? bl : lit ? 0.8 : 0, 0)) dirty |= D_LAMP;
+      if (put3(s.lamps2, i * 3, 0, 0, lamp & 4 ? (lit ? 1.2 : 1.8) : 0)) dirty |= D_LAMP2;
+    }
+    // Wheels as on a real car where the two meet (the ring is 185 m); past FAR_WHEEL_R2 the arch's shade is all that shows.
+    if (d3 < FAR_WHEEL_R2) {
+      const ws = b.model.wheels, nw = ws.length;
+      if (s.nw + nw > s.wcap) this.growSet(s);
+      for (let w = 0; w < nw; w++) {
+        const wp = ws[w], left = wp.x > 0;
+        _p.copy(wp).multiplyScalar(k).applyQuaternion(_q);
+        _p.x += x; _p.y += y; _p.z += z;
+        _qw.setFromAxisAngle(Y_AXIS, left ? 0 : Math.PI);
+        _qs.copy(_q).multiply(_qw);
+        _fs.set(sp.wheelW * k, sp.wheelR * k, sp.wheelR * k);
+        _m.compose(_p, _qs, _fs);
+        _m.toArray(_fm);
+        if (put(s.wmats, (s.nw + w) * 16, _fm, 16)) dirty |= D_WHEEL;
+        if (put3(s.wcols, (s.nw + w) * 3, 1, 1, 1)) dirty |= D_RIM;
+      }
+      s.nw += nw;
+    }
+    s.dirty = dirty;
+    // Lamps after dark as halos, as lamps() gives a real car, but held at half strength past where those fade out: down a
+    // long street at night the head and tail lamps are what shows of the traffic.
+    if (lamp & 1 && k > 0.5) {
+      const dist = Math.sqrt(dx * dx + dz * dz), sh = Math.sin(h), ch = Math.cos(h);
+      const facing = dist > 0.01 ? (dx * sh + dz * ch) / dist : 0, grow = 1 + dist / 110, fade = Math.max(0.5, 1 - smooth((dist - 170) / 80));
+      const ahead = smooth((facing + 0.15) / 0.6) * fade, astern = smooth((-facing + 0.15) / 0.6) * fade, model = b.model, m = _fm, glow = this.glow;
+      _m.compose(_p.set(x, y, z), _q, _fs.set(k, k, k));
+      _m.toArray(m);
+      if (lamp & 1 && ahead > 0.01) for (const l of model.head) {
+        glow.add(m[0] * l.x + m[4] * l.y + m[8] * l.z + m[12], m[1] * l.x + m[5] * l.y + m[9] * l.z + m[13], m[2] * l.x + m[6] * l.y + m[10] * l.z + m[14], ahead, ahead * 0.86, ahead * 0.58, grow);
+      }
+      if (astern > 0.01) {
+        const post = this.game.post !== null, brk = (lamp & 2) !== 0;
+        const r = (brk ? 1.5 : 0.6) * astern, gg = (brk ? 0.1 : 0.04) * astern, bb = (brk ? 0.05 : 0.02) * astern, sz = (brk ? (post ? 0.6 : 0.85) : post ? 0.42 : 0.55) * grow;
+        for (const l of model.tail) glow.add(m[0] * l.x + m[4] * l.y + m[8] * l.z + m[12], m[1] * l.x + m[5] * l.y + m[9] * l.z + m[13], m[2] * l.x + m[6] * l.y + m[10] * l.z + m[14], r, gg, bb, sz);
+      }
+    }
+    this.farDrawn++;
+    return true;
+  };
 
   /** Glow sprites at the lamp positions. They only show from the side they shine toward. */
   private lamps(c: Car, dx: number, dz: number, dist: number, night: number): void {
