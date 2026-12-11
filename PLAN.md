@@ -88,6 +88,88 @@ pause card shows it already).
    out of the sight line (in progress with M3).
 5. **A reset button** ("Start over" on the pause card, and hold Backspace) (in
    progress with M3).
+### Fixes, U7: people get real clothes and bodies: Dec 10, ET
+
+Builder Opus. Owner item 1, second half ("up close they still look like mannequins"). Files: `tools/blender/people.py`,
+`src/ent/character.ts`, `tools/models/budgets.json` (person_f/m raised on purpose), the four people files in
+public/models. Rig, 19 bones, PARTS order, the five morph slots, look lists and pick order, people count and instancing
+(one draw per body per level) all unchanged.
+What was built (people.py unless said):
+- Garments as garments. Jacket: a real open front (the opening is exact per ring, a V from 0.17 rad at the hem to 0.53
+  at the neck; it was faces dropped a whole column at a time), each cut edge turned back inside (7 mm facing), LAPELS
+  folded back from the edges (wide at the top, a notch under the collar, raised 5 mm with a thickness edge), flapped hip
+  pockets. Collars rebuilt as open grids with an exact gap and a fall that runs down into points (shirt, jacket,
+  coveralls). Hoodie: the lump on the back is now a hood worn down (a doubled-cloth rim round the neck, higher behind,
+  and the hood hanging flat down the back to its point with a centre seam) plus two drawstrings with tips. Trousers and
+  jeans: the hem slopes (rests on the instep, hangs lower over the heel) with a break fold above it. Shoes: the upper sits
+  ON its own sole (sneakers a 26 mm pale midsole with a darker tread line; boots a dark sole with a 6 mm welt and a
+  stacked heel), rounded heel and toe, the toe springs up 9 mm. Things sewn on (pockets, the zip, buttons, strings) sit
+  on the garment's real surface (folds and chest included) via `surf()`; before they used a plain chest and could sink.
+- Garment pictures in the free atlas space: `ctop` (528,864,240,152), `cleg` (776,864,240,152), `carm` (8,936,256,80).
+  Every top, sleeve and trouser leg now has UVs (u round the body, v up it); `paint_cloth()` draws a relief in metres
+  (side seams standing up with a groove each side, hem stitching, shoulder seam, drag folds from the armpits, gathers at
+  the waist, the inside of the elbow, behind the knee, crotch whiskers, the break above the shoe) and turns it into
+  tangent-space normals (people_n) and an occlusion from it (valleys and grooves darker, multiplied into people_c).
+  Honest note: this relief is computed from a height field in people.py, not ray-traced in Cycles (the heads still are).
+  Unit 9's palettes, fabric shading and fold field run on top unchanged.
+- Anatomy under every top: pectorals with a lower edge (man), bust shape with a soft centre (woman), shoulder blades and
+  the spine's groove, the small of the back, the waist's sides; buttocks on every seat, skirt and dress; legs: where the
+  leg leaves the seat, the front of the thigh, kneecap with hollows beside it, the calf's inner head fuller and lower,
+  the Achilles narrowing, ankle bones (bare legs). Loose garments show less of it than tight ones.
+- Body types (character.ts, `HEFT_GLSL`): slim / average / heavy from look.build (already in every look, so every screen
+  agrees; look lists and pick order untouched): h = (build - 1.025) / 0.1, clamped to +-1, written into the free morph
+  texel m[7] (+4 marks the woman). The vertex shader pushes the bind pose out from the trunk's and each thigh's axis: a
+  heavy man gets a belly (4 cm), love handles, a fuller chest, back, seat and neck and thicker thighs; a heavy woman more
+  hips and seat, less belly; a slim person a flatter belly, a narrower waist, thinner thighs. It runs in every level of
+  detail and in the shadow pass, so nothing pops between levels. `?pheft=0` turns it off.
+- Hands on the middle level: fingers and a thumb (the near level's own fingers at rest, five-sided, no nails) instead
+  of a mitten; the far crowd keeps the mitten.
+- Faces: firmer planes. The brow is a ledge with a sharp lower edge, the cheekbone a ridge with a flat plane under it,
+  the jaw has a corner at the side and a shadowed edge under it, the chin is squared. Skin: pores are pitted (deeper,
+  plus pits), and the normal map's blue (unused: the game rebuilds z) now carries gloss: rougher in the pores and on the
+  cheeks, glossier on the lips, the nose's tip and the lids (character.ts reads it into the skin's roughness).
+- Hair: the woman's long-hair line now has a small widow's peak, rounded temples and runs down in front of the ears (it
+  was flat across the forehead); every cut now dives under the skin below its line (thick cuts stayed within 2 mm and
+  their face-by-face cut showed as a staircase); the hairline's picture is an uneven soft edge of fine hairs (the long
+  single strands showed as a row of ticks); the fuzz layer's locks count from its own edge and taper in (they were cut
+  off in a row). The afro's floating front edge: the crown's lift was applied to whole rings, so the front of a big cut
+  stood off the forehead; the lift now fades in from the hairline like the depth does. Long hair does not thin where it
+  hangs clear of the head (that band showed the street as a pale stripe), and its line drops down the sides within a
+  column or two, so the curtain's front edge is cut clean instead of in a staircase at the temple.
+- Shadows and sockets (character.ts): the shadow pass alpha-tests hair, brows and beards with the colour map, so locks
+  cast their own shadow instead of the solid shell's. Light bounced up into the eye sockets: the indirect light there is
+  lifted (x2.2 at the socket's middle, only the indirect, so a sunlit face keeps its modelling); `?pfill2=0` = without.
+Triangles (LOD0 / LOD1 / LOD2, whole file): m 36,004 / 8,108 / 1,736 -> 37,730 / 9,072 / 1,762; f 35,972 / 8,256 / 1,756
+-> 37,698 / 9,160 / 1,782. What the default outfit shows: 11,316 / 2,252 / 514 -> 11,812 / 2,752 / 514. Per part near:
+jacket 1,436 -> 1,704, hoodie 1,472 -> 1,896, sneakers 336 -> 720, boots 528 -> 912. Shell rings over the forehead were
+tried at 4x (+6k tris a file) and dropped: once the shell dives under the skin the edge is the crossing, not the rings.
+Maps (1024^2, shared): people_c.webp 133 -> 141 kB; people_n.webp 30 -> 59 kB (saved at quality 85, was 92: at 92 the
+pitted pores and gloss made it 120 kB; the far heads' normals are softened, their pores were under a texel).
+Download: person_m/f.glb in public 2.12 -> 2.29 MB each; shipped (optimize.mjs) 940 -> 1,030 kB each. People total
+shipped (both bodies + both maps) 2.04 -> 2.26 MB (+0.22 MB, inside the 0.6 MB allowance). budgets.json person_f 2,361,848 B / 50,066 tris,
+person_m 2,359,920 B / 49,988 tris (today's size + 3%, deliberate); `node tools/models/check.mjs` 49 OK.
+GPU (scratch/people22/bench.mjs, 8 people at 2-5 m filling the frame, high, best of 3 x 100, old files + `pheft=0&pfill2=0`
+A / new B, interleaved twice, two sessions): A 3.07 / 3.07 and 3.04 / 3.07 ms, B 3.13 / 2.98 and 3.00 / 3.04 ms: no
+cost the bench can see (allowance +0.3 ms).
+Tests: net/people.mjs, net/ragdoll.mjs, fire/*.mjs (8) --noshots, fx/effects.mjs, fuel/fuel.mjs, touch/overlap.mjs,
+voices/play.mjs ALL PASS (scratch/people22/tests.log); boots "errors": [] at high, q=low, the mainland
+(q=medium&bridge=8&stage=4) and --mobile; `npx tsc --noEmit` clean; check.mjs 49 OK. Looks: no look list, pick order or
+seed use changed; the body type comes from look.build, which every screen already has.
+Pictures scratch/people22/: before/ and after/ (same fixed people, people21's views plus `mid`, the crowd at 3-12 m),
+before_low_phone/ and after_low_phone/, before/faces6 and after/faces6, cmp_<view>.png and cmp_phone_<view>.png pairs,
+crops_before_after.png and crops_faces6_before_after.png (top row before), z_*.png zooms (z_hl2: the hairline in
+Blender, z_f0zoom: in the game, z_hands1: the middle level's hands, z_sockets: before / without the fill / after), blender/person_<m|f>_<faces|body|wardrobe|hands>.jpg
+(hands sheet: last row is the middle level and the far mitten), boot_<high|low|mainland|mobile>.png. shots.mjs,
+faces6.mjs, bench.mjs, cmp.py there re-take them.
+Honest judgement against street photos at 3-15 m: the silhouettes are better (lapels and open jacket fronts, a hood and
+strings on hoodies, soles, trousers breaking on the shoe, heavier and slimmer bodies in the crowd, rounder seats); the
+garment relief only reads within a few metres. They are still recognisably game people: cloth has no real drape or
+weight (a skirt is a cone, sleeves are tubes with a fold texture), arms do not take the body type, hands are stiff,
+skin has no subsurface scattering, hair is a shell with a fuzz layer (no card clumps), the hanging edge of long hair is
+a straight curtain, under-brim sockets are lighter but still darker than a photo, and faces at 1 m are firmer but still
+smooth. Next steps if wanted: per-garment drape (cloth sim baked to a pose-free shape), hair cards at the crown and the
+long hair's ends, arm thickness with the body type (needs the arm axis per body in the shader).
+
 ### Fixes, U6: people remodelled in Blender: Dec 10, ET
 
 Builder Opus. Owner item 1 ("up close they still look like mannequins"). `tools/blender/people.py` now gives the people

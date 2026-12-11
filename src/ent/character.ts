@@ -317,6 +317,9 @@ const PEOPLE_FILL = +(QS.get('pfill') ?? 0.14);
 const LAMP_I = QS.get('plamp') === '0' ? 0 : +(QS.get('plamp') ?? 14);
 /** `?pskin=0`: the people's shading as it was before unit 9 (cloth folds, fabrics, hair strands, face colour). */
 const PHOTO = QS.get('pskin') !== '0';
+/** `?pheft=0`: no body types (unit U7 A/B); `?pfill2=0`: no extra light in the eye sockets. */
+const HEFT = QS.get('pheft') !== '0';
+const SOCKET_FILL = QS.get('pfill2') === '0' ? 0 : 1.2;
 let LAMP_NIGHT = 0;
 
 const PI_ = (n: (typeof PARTS)[number]): number => PARTS.indexOf(n);
@@ -368,6 +371,39 @@ vec3 pcPerturb(vec3 p, vec3 n, vec3 mapN, vec2 uv) {
   float det = max(dot(T, T), dot(B, B));
   float sc = det == 0.0 ? 0.0 : inversesqrt(det);
   return normalize(T * (mapN.x * sc) + B * (mapN.y * sc) + n * mapN.z);
+}
+`;
+
+/**
+ * Body types (unit U7). look.build has always widened the bones; this shapes the body itself, out from the trunk's axis
+ * and each thigh's, in the bind pose (metres, feet at 0): a heavy person (h up to 1) gets a belly, love handles, a
+ * rounder back and chest, a fuller seat, neck and thighs; a slim one (h down to -1) a flatter belly, a narrower waist and
+ * thinner thighs. A woman's weight goes more to the hips and seat, a man's to the belly. Every layer of clothing at a spot
+ * moves the same distance, so garments stay over the skin. The value is h (man) or h + 4 (woman), row texel MOR0+1 w.
+ */
+const HEFT_GLSL = `
+vec3 pcHeft(vec3 p, float hv, int bn) {
+  float fem = step(2.0, hv), h = hv - 4.0 * fem;
+  float hp = max(h, 0.0), hn = min(h, 0.0);
+  vec3 o = vec3(0.0);
+  if (bn <= 2) {
+    vec2 r = vec2(p.x, p.z + 0.005); vec2 d = r / max(length(r), 1e-4);
+    float fr = max(d.y, 0.0), bk = max(-d.y, 0.0), sd = d.x * d.x, y = p.y;
+    float belly = exp(-pow((y - 1.07) / 0.12, 2.0)) * pow(fr, 1.5);
+    float m = belly * (mix(0.042, 0.024, fem) * hp + 0.012 * hn)
+      + exp(-pow((y - 1.02) / 0.08, 2.0)) * sd * (0.016 * hp + 0.008 * hn)
+      + exp(-pow((y - 1.27) / 0.07, 2.0)) * fr * 0.010 * hp
+      + exp(-pow((y - 1.25) / 0.14, 2.0)) * bk * 0.009 * hp
+      + exp(-pow((y - 0.88) / 0.07, 2.0)) * (bk * mix(0.012, 0.020, fem) + sd * mix(0.004, 0.012, fem)) * hp
+      + exp(-pow((y - 0.88) / 0.07, 2.0)) * (bk + sd) * 0.004 * hn
+      + exp(-pow((y - 1.40) / 0.05, 2.0)) * 0.006 * hp;
+    o.xz = d * m;
+  } else if (bn >= 13 && bn != 15 && bn != 18) {
+    vec2 r = vec2(p.x - (p.x > 0.0 ? 0.092 : -0.092), p.z); vec2 d = r / max(length(r), 1e-4);
+    float thigh = exp(-pow((p.y - 0.74) / 0.16, 2.0)), calf = exp(-pow((p.y - 0.36) / 0.08, 2.0));
+    o.xz = d * (thigh * (mix(0.013, 0.017, fem) * hp + 0.006 * hn) + calf * (0.005 * hp + 0.002 * hn));
+  }
+  return o;
 }
 `;
 
@@ -439,12 +475,24 @@ void pcFetch() {
   pcQ += aM0 * wa.x + aM1 * wa.y + aM2 * wa.z + aM3 * wa.w + aM4 * wb;
 }
 vec4 pcP = vec4(pcQ, 1.0);` : 'vec4 pcP = vec4(position, 1.0);';
+    // Unit U7: the body's type (slim, average, heavy, from look.build) shapes the trunk and thighs in the bind pose, the
+    // same on every level of detail (no morphs needed, so nothing pops between them) and in the shadow pass.
+    const heft = `
+{ float pcHv = texelFetch(uPeople, ivec2(${MOR0 + 1}, int(aRow + 0.5)), 0).w;
+  if (pcHv != 0.0) pcP.xyz += pcHeft(pcP.xyz, pcHv, int(aSkin.x + 0.5)); }`;
     // The nearest street lamp, as a vector in view space from this vertex (the crowd mesh sits at the origin, so
     // `transformed` is already in world space).
     const lamp = lit ? `
 { vec4 pcL = texelFetch(uPeople, ivec2(${LAMP0}, int(aRow + 0.5)), 0); vLampI = pcL.w; vLampV = mat3(viewMatrix) * (pcL.xyz - transformed); }` : '';
-    shader.vertexShader = v.replace('#include <begin_vertex>',
-      (lit ? '' : 'pcFetch();\n') + shape + '\nvec3 transformed = vec3(dot(pcM0, pcP), dot(pcM1, pcP), dot(pcM2, pcP)) * pcPal.a;' + lamp);
+    shader.vertexShader = v.replace('void main() {', `${HEFT_GLSL}\nvoid main() {`).replace('#include <begin_vertex>',
+      (lit ? '' : `pcFetch();\n${maps ? 'vPUv = aUv; vCls = aInfo.x;\n' : ''}`) + shape + heft + '\nvec3 transformed = vec3(dot(pcM0, pcP), dot(pcM1, pcP), dot(pcM2, pcP)) * pcPal.a;' + lamp);
+    if (!lit && maps) {
+      // The shadow pass: hair, brows and beards cast the shadow of their locks, not of the solid shell under them.
+      shader.uniforms.uPeopleC = { value: maps.color };
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <common>', '#include <common>\nuniform sampler2D uPeopleC;\nvarying vec2 vPUv;\nvarying float vCls;')
+        .replace('void main() {', 'void main() {\n  if (int(vCls + 0.5) == 4 && texture2D(uPeopleC, vPUv).a < 0.5) discard;');
+    }
     if (lit) {
       shader.uniforms.uFill = FILL;
       // The street lamp: sodium-warm, falling off with distance, wrapped a little round the body the way a big
@@ -552,7 +600,9 @@ if (pcC == 0) normal = normalize(normal + 0.045 * pcNear * vec3(sin(vBind.x * 19
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
 roughnessFactor = pcC == 0 ? 0.56 + 0.12 * sin(vBind.y * 47.0 + 2.0 * sin(vBind.x * 53.0 + vBind.z * 31.0)) : pcC == 1 ? 0.93 : pcC == 2 ? 0.46 : pcC == 3 ? 0.78 : pcC == 4 ? ${PHOTO ? '0.62' : '0.52'} : pcC == 5 ? 0.32 : pcC == 6 ? 0.06 : 0.28;
 ${PHOTO ? `// Skin: oilier down the middle of the face (forehead, nose, chin), drier on the cheeks.
-if (pcC == 0 && vBind.y > 1.58) roughnessFactor -= 0.10 * exp(-pow(abs(vBind.x) / 0.02, 2.0));` : ''}`)
+if (pcC == 0 && vBind.y > 1.58) roughnessFactor -= 0.10 * exp(-pow(abs(vBind.x) / 0.02, 2.0));` : ''}
+${maps ? `// Unit U7: the face's gloss from the normal map's blue (rough in the pores and on the cheeks, glossy on the lips).
+if (pcC == 0) roughnessFactor = clamp(roughnessFactor + (0.5 - texture2D(uPeopleN, vPUv).b) * 0.6, 0.22, 0.95);` : ''}`)
       .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nif (pcC == 5) metalnessFactor = 1.0;')
       .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
 float pcRim = pow(1.0 - saturate(dot(normal, normalize(vViewPosition))), 3.0);
@@ -561,6 +611,10 @@ else if (pcC == 0) {
   reflectedLight.indirectDiffuse *= ${PHOTO ? 'vec3(1.07, 1.0, 0.95)' : 'vec3(1.14, 1.0, 0.9)'}; reflectedLight.directDiffuse *= vec3(1.0) + vec3(0.22, 0.05, 0.0) * pcRim;
   // Light scattering under the skin: a warm red glow in the shade, strongest where the surface turns away (ears, nose, fingers).
   reflectedLight.indirectDiffuse += diffuseColor.rgb * ${PHOTO ? 'vec3(0.07, 0.022, 0.010)' : 'vec3(0.10, 0.030, 0.010)'} * (0.35 + 0.65 * pcRim);
+  // Unit U7: light bounced up off the ground and the clothes reaches into the eye sockets. Under a brim they had only the
+  // sky's light, darkened again by the baked occlusion, and went black. Only the indirect light is lifted, so a sunlit
+  // face keeps its modelling.
+  if (pcPt == ${P('head')}) reflectedLight.indirectDiffuse *= 1.0 + ${SOCKET_FILL.toFixed(2)} * exp(-pow((vBind.y - 1.654) / 0.028, 2.0)) * smoothstep(0.0, 0.04, vBind.z) * (1.0 - smoothstep(0.045, 0.07, abs(vBind.x)));
 }
 else if (pcC == 4) {
   reflectedLight.indirectDiffuse *= 1.0 + 0.5 * pcRim;
@@ -1443,8 +1497,9 @@ export class People implements PeopleApi {
     };
     const mats = [make(false), make(true)];
     const depth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
-    depth.onBeforeCompile = skinned(this.tex, false, false, false);
-    depth.customProgramCacheKey = () => 'people-depth';
+    // With the maps the shadow pass alpha-tests hair (unit U7), so locks and a fringe cast their own shadow.
+    depth.onBeforeCompile = skinned(this.tex, false, false, false, maps);
+    depth.customProgramCacheKey = () => `people-depth${maps ? 1 : 0}`;
     const names = ['position', 'normal', 'color', 'aSkin', 'aInfo', 'aUv'];
     for (const a of assets) {
       for (let lod = 0; lod < NLOD; lod++) {
@@ -1851,6 +1906,9 @@ export class People implements PeopleApi {
     const wide = 1 + (W - 1) * 0.8, deep = 1 + (W - 1) * 0.6, limb = 1 + (W - 1) * 0.45;
     D.set(b.pal, o + PAL0 * 4);
     D.set(b.mor, o + MOR0 * 4);
+    // Body type (unit U7), from look.build alone (in the look already, so every screen agrees): slim below about 0.98,
+    // heavy above about 1.07. Morph slot 7 was free. +4 marks the woman's body.
+    D[o + MOR0 * 4 + 7] = HEFT ? clamp((W - 1.025) / 0.1, -1, 1) + (this.assets[b.kind]?.kind === 'f' ? 4 : 0) : 0;
     {
       const q = o + LAMP0 * 4, d = LAMP_NIGHT > 0.02 ? lampHeads.nearest(b.x, b.z, LAMP_R, LAMP_OUT) : -1;
       if (d < 0) { D[q] = b.x; D[q + 1] = b.y + 6; D[q + 2] = b.z; D[q + 3] = 0; }
