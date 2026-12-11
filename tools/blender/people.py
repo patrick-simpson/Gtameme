@@ -32,6 +32,8 @@
 #     picture of their own all sit on one texel of a plain block (NEUTRAL). Since unit U7 tops, sleeves and trouser legs
 #     have pictures (ctop, carm, cleg), and people_n's blue is the skin's gloss, not z (the game rebuilds z).
 #   Body types are NOT in the file: character.ts shapes the bind pose from look.build (HEFT_GLSL) on every level.
+#   Unit V5: 'phone' is appended at the END of MATS (and of PARTS in characterAssets.ts), so every older part keeps its
+#     index; long hair carries clump cards that address the 'clump' region (alpha-tested like the rest of the hair).
 #   Morph targets m0..m4 on LOD0 are shared slots. What a slot means depends on
 #     where the vertex is: on the head jaw, nose, brow, age, blink; on the eyes
 #     -, -, brow, look x, look y; on a hand fist, wheel grip, weapon grip.
@@ -53,7 +55,7 @@ MATS = ['head', 'body', 'arm', 'leg', 'eyewhite', 'iris', 'brow',
         'tee', 'shirt', 'hoodie', 'jacket', 'coverall', 'dress',
         'trousers', 'jeans', 'shorts', 'skirt', 'sneakers', 'boots',
         'hair_crop', 'hair_part', 'hair_long', 'hair_tail', 'hair_bun', 'hair_curls', 'hair_afro', 'hair_bald', 'beard', 'stubble',
-        'cap', 'peak_f', 'peak_b', 'beanie', 'brimhat', 'glasses', 'bag', 'belt']
+        'cap', 'peak_f', 'peak_b', 'beanie', 'brimhat', 'glasses', 'bag', 'belt', 'phone']
 MI = {n: i for i, n in enumerate(MATS)}
 # Which of a person's choices a part belongs to. Parts of one slot never see each other's shadow.
 SLOT = {n: ('top' if n in ('tee', 'shirt', 'hoodie', 'jacket', 'coverall', 'dress') else
@@ -65,7 +67,7 @@ OCCLUDERS = ('head', 'body', 'tee', 'trousers', 'sneakers')
 SKIN_C, CLOTH, LEATHER, RUBBER, HAIR_C, METAL, EYE_C, PLASTIC, FIXED = 0, 1, 2, 3, 4, 5, 6, 7, 8
 CLS = {n: (SKIN_C if n in ('head', 'body', 'arm', 'leg') else EYE_C if n in ('eyewhite', 'iris') else
            HAIR_C if SLOT[n] == 'hair' or n in ('brow', 'beard', 'stubble') else
-           LEATHER if n in ('boots', 'belt', 'bag') else PLASTIC if n == 'glasses' else CLOTH) for n in MATS}
+           LEATHER if n in ('boots', 'belt', 'bag') else PLASTIC if n in ('glasses', 'phone') else CLOTH) for n in MATS}
 # Preview colours only; the game supplies its own.
 SKIN, HAIR, TOP, BOT = (0.50, 0.27, 0.17), (0.03, 0.015, 0.01), (0.012, 0.02, 0.05), (0.03, 0.05, 0.11)
 PREVIEW = {n: (SKIN if CLS[n] == SKIN_C else HAIR if CLS[n] == HAIR_C else TOP if SLOT[n] == 'top' else BOT if SLOT[n] == 'bottom' else
@@ -162,7 +164,9 @@ ATLAS_PX = {'head0_m': (72, 8, 448, 448), 'head0_f': (528, 8, 448, 448),
             'beard': (680, 728, 256, 128), 'hairline': (8, 864, 512, 64),
             # Unit U7: the garments' relief (seams, hem stitching, folds where cloth bunches) and its occlusion, one picture
             # per garment family shared by every garment of it: tops round the torso, sleeves round the arm, trouser legs.
-            'ctop': (528, 864, 240, 152), 'cleg': (776, 864, 240, 152), 'carm': (8, 936, 256, 80)}
+            'ctop': (528, 864, 240, 152), 'cleg': (776, 864, 240, 152), 'carm': (8, 936, 256, 80),
+            # Unit V5: clumps of long hair for the hair cards, along x root to tip, two variants stacked across y.
+            'clump': (276, 800, 256, 56)}
 ATLAS = {k: (x / ATLAS_N, y / ATLAS_N, w / ATLAS_N, h / ATLAS_N) for k, (x, y, w, h) in ATLAS_PX.items()}
 # The head's UVs: u round the skull (the face gets 60% of the width), v up it, the same for every level of detail.
 HV0, HV1 = 1.52, 1.79
@@ -859,8 +863,10 @@ def person(G, lod, F):
         M.grid(rows, mat, closed=False, cls=cls, orient=Vector((0, (y0 + y1) / 2, -1)), min_lod=0)
 
     # ── Tops ──
-    torso('tee', 0.0, 0.885)
-    torso('shirt', 0.006, 0.862, flare=0.010)
+    # Unit V5: tops hang from the chest and shoulder blades instead of following the waist in (a tee was skin-tight
+    # with ease 0; at walking distance that read as a painted body), and a jacket's skirt stands out over the hips.
+    torso('tee', 0.004, 0.885, flare=0.013)
+    torso('shirt', 0.006, 0.862, flare=0.016)
     collar('shirt', gap=0.26, point=0.030)
     for i in range(6):
         y = 0.90 + i * 0.098
@@ -900,12 +906,12 @@ def person(G, lod, F):
         secs.append(S(secs[-1]['c'].y - 0.004, 0, 0, 0, secs[-1]['c'].z, secs[-1]['c'].x, w=secs[-1]['w']))
         M.tube(secs, 4, 'hoodie', min_lod=0)
     jopen = lambda y: 0.17 + 0.36 * smooth((y - 1.16) / 0.30)
-    jdisp = torso('jacket', 0.018, 0.842, flare=0.016, neck=0.018, opening=jopen)
-    lapels('jacket', 0.018, 0.016, jopen, jdisp)
+    jdisp = torso('jacket', 0.018, 0.842, flare=0.027, neck=0.018, opening=jopen)
+    lapels('jacket', 0.018, 0.027, jopen, jdisp)
     collar('jacket', 0.040, 0.034, jopen(1.462) - 0.02, point=0.018)
     # Flapped pockets at the hips.
     for sg in (1, -1):
-        patch('jacket', sg * 0.058, sg * 0.132, 0.905, 0.950, 0.018 + 0.016, 0.0035, 0.92, nx=3, ny=2, flap=0.022)
+        patch('jacket', sg * 0.058, sg * 0.132, 0.905, 0.950, 0.018 + 0.027, 0.0035, 0.92, nx=3, ny=2, flap=0.022)
     # Coveralls: one piece, so the body runs into the trousers' seat; belt, zip and two flapped chest pockets.
     pr = at(P, 0.955)
     torso('coverall', 0.011, 0.955, hem_ring=[pr[0] + 0.006, pr[1] + 0.006, pr[2] + 0.006, pr[3]], flare=0.006)
@@ -937,8 +943,16 @@ def person(G, lod, F):
             q = i / n; y = lerp(0.90, hem, q)
             secs.append(S(y, hp[0] + 0.010 + wide * q, hp[1] + 0.012 + wide * 0.6 * q, hp[2] + 0.010 + wide * 0.7 * q, hp[3] * (1 - q), n=2.1, w=w(y), t=1.0 if i < n else 0.9))
         secs.append(S(hem + 0.004, hp[0] + wide - 0.02, hp[1] + wide * 0.6 - 0.02, hp[2] + wide * 0.7 - 0.02, 0, n=2.1, w=w(hem), t=0.45))
-        M.tube(secs, 16, mat, min_lod=min_lod, disp=lambda a, sec: glutes(a, sec['c'].y) * 0.8)
+        # Unit V5: cloth hanging off the hips falls in soft flutes that deepen toward the hem (a smooth cone read as a
+        # lampshade at walking distance), a little uneven so no two look stamped.
+        def flute(a, sec):
+            if lod > 1: return 0.0
+            q = clamp((0.90 - sec['c'].y) / (0.90 - hem)) ** 1.4
+            return q * fl * (0.75 * sin(a * 6.0 + 0.6) + 0.25 * sin(a * 11.0 + 2.1)) + q * fl * 0.5
+        M.tube(secs, 20, mat, min_lod=min_lod, disp=lambda a, sec: glutes(a, sec['c'].y) * 0.8 + flute(a, sec))
+    fl = 0.0075
     skirt('dress', 1.00, 0.50, 0.050)
+    fl = 0.0050
     skirt('skirt', 1.005, 0.58, 0.028)
 
     # ── Seats ──
@@ -1027,10 +1041,12 @@ def person(G, lod, F):
     crop = lambda a: (lerp(1.662, 1.738, smooth(sin(a) / 0.85)) if sin(a) > 0 else lerp(1.662, 1.598, smooth(-sin(a) / 0.8))) + nat(a)
     # Long hair's line (unit U7; it was flat across the whole forehead): a small widow's peak, rounded temples, then
     # down in front of the ears.
-    bob_front = lambda a: 1.731 - 0.005 * G2(a, pi / 2, 0.20) + 0.007 * (G2(a, pi / 2 - 0.62, 0.22) + G2(a, pi / 2 + 0.62, 0.22))
+    # Unit V5: no widow's peak (with the dip in nat() it cut a notch either side of the middle, a hard V at play distance):
+    # one soft arc, a little higher toward rounded temples.
+    bob_front = lambda a: 1.728 + 0.0045 * (G2(a, pi / 2 - 0.62, 0.30) + G2(a, pi / 2 + 0.62, 0.30))
     # Down the sides it drops within a column or two: a long line across the grid showed as a staircase at the temple,
     # a drop that steep is the curtain's front edge, cut clean along a column.
-    bob = lambda a: lerp(1.555, bob_front(a), smooth((sin(a) - 0.30) / 0.22)) + 0.5 * nat(a)
+    bob = lambda a: lerp(1.555, bob_front(a), smooth((sin(a) - 0.30) / 0.22)) + 0.3 * (nat(a) + 0.003 * G2(a, pi / 2, 0.12))
     clump = lambda a, y: 1.0 + 0.16 * sin(a * 13.0 + y * 55.0) * sin(a * 5.0 - y * 31.0)
     for hm in ('hair_crop', 'hair_tail', 'hair_bun'): shell(hm, 0.013, crop, lo=1.59, bump=clump, fuzz=0.0025)
     # Side part: more of it, swept across from the left of the crown and falling toward the right brow.
@@ -1040,6 +1056,54 @@ def person(G, lod, F):
     M.tube([S(1.60, 0.078, 0.020, 0.050, -0.052, w=HW), S(1.54, 0.088, 0.026, 0.050, -0.062, w=HW), S(1.47, 0.094, 0.030, 0.044, -0.082, w={'head': 0.5, 'chest': 0.5}),
             S(1.40, 0.090, 0.026, 0.036, -0.098, w={'chest': 1.0}), S(1.345, 0.070, 0.016, 0.022, -0.104, w={'chest': 1.0}), S(1.33, 0, 0, 0, -0.104, w={'chest': 1.0})],
            10, 'hair_long', tint=streak, lod_segs=6, uv='hairend', uvf=lambda f, sec: (f, sec['sv']))
+    # Unit V5: clumps. Long hair was a shell and a curtain with a straight cut along the bottom, which at walking distance
+    # read as a helmet with flaps. Cards of locks (the hair ends' picture: solid at the root, locks of uneven length at
+    # the tip, alpha-tested) lie over the sides and back from the crown's shoulder down past the shell's edge, each
+    # narrower toward its tip, a little further out the lower it hangs (hair falls away from the neck onto the
+    # shoulders), lengths uneven, so the outline and the bottom edge break into clumps.
+    def long_cards():
+        hang, off = 1.64, 0.020
+        back = [(1.60, 0.078, 0.020, 0.050, -0.052), (1.54, 0.088, 0.026, 0.050, -0.062), (1.47, 0.094, 0.030, 0.044, -0.082),
+                (1.40, 0.090, 0.026, 0.036, -0.098), (1.345, 0.070, 0.016, 0.022, -0.104)]
+        def surf_pt(a, y):
+            hy0, rx, zf, zb, cz = head_at(hy(max(y, hang)), hk)
+            p = ring_pt(S(hy(y), rx, zf, zb, cz, n=2.15), a, lambda a_, s_: off * 0.9)
+            if y < 1.60 and sin(a) < 0.2:
+                # Down the back the hair lies on the hanging part (the tube above): take whichever is further out.
+                r = at(back, max(y, 1.345)); q = ring_pt(S(hy(y), r[0], r[1], r[2], r[3]), a, lambda a_, s_: 0.002)
+                c = Vector((0, hy(y), -0.03))
+                if (q - c).length > (p - c).length: p = q
+            return p
+        n = 26 if lod == 0 else 11
+        R = 6 if lod == 0 else 3
+        for k in range(n):
+            a0 = -pi / 2 + (k / (n - 1) - 0.5) * 2 * 1.92 + 0.035 * sin(k * 7.3)
+            side = abs(cos(a0))
+            # Ends: just below the jaw at the front of the sides, between the shoulder blades behind; never all one length.
+            y1 = lerp(1.335, 1.515, side ** 1.5) + 0.020 * sin(k * 3.7 + 1.1) + 0.012 * sin(k * 8.9)
+            y0 = lerp(1.735, 1.700, side) - 0.012 * (k % 2)
+            w0 = (0.036 if lod == 0 else 0.050) * (1.0 + 0.15 * sin(k * 5.1))
+            vb = 0.5 * (k % 2)
+            rows = []
+            for j in range(R + 1):
+                t = j / R; y = lerp(y0, y1, t)
+                c = surf_pt(a0, y)
+                # Outward from the head's axis, flattened onto the horizontal.
+                o = Vector((c.x, 0, c.z + 0.03)); o = o.normalized() if o.length > 1e-6 else Vector((0, 0, -1))
+                tan = Vector((-o.z, 0, o.x))
+                c = c + o * (0.002 + 0.002 * (k % 2) + 0.008 * smooth((1.60 - y) / 0.22) * (0.4 + 0.6 * side) + 0.002 * t)
+                wd = w0 * (1.0 - 0.45 * t ** 1.3)
+                wt = {'head': 1.0} if y > 1.50 else {'head': 0.5, 'chest': 0.5} if y > 1.43 else {'chest': 1.0}
+                cols = 2 if lod == 0 else 1
+                row = []
+                for i in range(cols + 1):
+                    f = i / cols
+                    # The middle of a clump stands a little proud of its edges, so it reads as a bundle, not a ribbon.
+                    pr = (0.003 if lod == 0 else 0.0) * (1 - abs(f - 0.5) * 2)
+                    row.append((c + tan * (wd * (f - 0.5)) + o * pr, wt, streak(c), (t, vb + 0.5 * f)))
+                rows.append(row)
+            M.grid(rows, 'hair_long', closed=False, uv='clump', orient=Vector((0, (y0 + y1) / 2, -0.03)), min_lod=1)
+    long_cards()
     shell('hair_curls', 0.030, lambda a: crop(a) - 0.008, lo=1.59, bump=lambda a, y: 1.0 + 0.32 * sin(a * 9.0) * sin(y * 150.0), segs=24, fuzz=0.005)
     shell('hair_afro', 0.062, lambda a: crop(a) - 0.004, lo=1.59, top=1.0, bump=lambda a, y: (1.0 + 0.10 * sin(a * 7.0 + y * 90.0)) * (0.55 + 0.45 * smooth((y - 1.60) / 0.07)), segs=24, fuzz=0.006)
     # Balding: what is left round the sides and back.
@@ -1089,30 +1153,45 @@ def person(G, lod, F):
         def aw(d): return two(ua, fa, (d - UPPER + 0.035) / 0.07)
         def A(d, r, rz=None, grow=0.0, **kw):
             return S(sy - d, r * k + grow, (rz or r) * k + grow, None, -0.01, sx, w=aw(d), **kw)
-        def sleeve(mat, ease, end, cuff=0.0, wr=0.0, rib=0.0, min_lod=2):
-            """Shoulder to `end`; `wr` is how deep the cloth folds at the elbow, `cuff` a band at the wrist."""
+        def sleeve(mat, ease, end, cuff=0.0, wr=0.0, rib=0.0, min_lod=2, bell=0.0, over=0.0):
+            """Shoulder to `end`; `wr` is how deep the cloth folds at the elbow, `cuff` a band at the wrist.
+            `bell` (unit V5): the sleeve opens out toward its end the way cloth hangs off the arm (a tee's sleeve stands
+            well clear of the arm; long sleeves widen down the forearm before the cuff gathers them)."""
             secs = [A(-0.040 - ease * 0.5, 0)]
+            bl = lambda d: bell * smooth(clamp((d - 0.02) / max(end - 0.05, 0.05)))
             for i, (d, r, rz) in enumerate(ARM):
                 if d >= end - 0.008: break
-                g = ease + (wr * (1.0 if i % 2 else -0.35) if 0.24 < d < 0.33 else 0.0)
+                g = ease + bl(d) + (wr * (1.0 if i % 2 else -0.35) if 0.24 < d < 0.33 else 0.0)
+                # `over`: room for the tee's open sleeve under a jacket's (it showed through as a dark band).
+                if over: g = max(g, over * (1 - smooth((d - 0.16) / 0.06)))
                 # Long sleeves hang loose at the forearm, then gather.
                 if d > 0.34: g += ease * 0.12
                 secs.append(A(d, r, rz, g))
             r, rz = at(ARM, end)
             if cuff or rib:
-                secs.append(A(end - 0.034, r, rz, ease * (0.4 if rib else 1.2) + cuff)); secs.append(A(end - 0.002, r, rz, ease * 0.4 + cuff, t=0.9))
+                secs.append(A(end - 0.034, r, rz, ease * (0.4 if rib else 1.2) + cuff + bl(end - 0.034) * 0.6)); secs.append(A(end - 0.002, r, rz, ease * 0.4 + cuff, t=0.9))
             else:
-                secs.append(A(end, r, rz, ease))
-            secs.append(A(end + 0.002, r - 0.008, rz - 0.008, 0.0, t=0.5))
+                secs.append(A(end, r, rz, ease + bell))
+            secs.append(A(end + 0.002, r - 0.008, rz - 0.008, 0.0 if cuff or rib else bell * 0.7, t=0.5))
             M.tube(secs, 10, mat, min_lod=min_lod, uv='carm', uvf=lambda f, sec: (f, clamp((sy - sec['c'].y + 0.04) / 0.57)))
-        sleeve('tee', 0.007, 0.152)
-        sleeve('dress', 0.005, 0.085)
-        sleeve('shirt', 0.008, 0.505, cuff=0.005, wr=0.004)
-        sleeve('hoodie', 0.016, 0.510, rib=1.0, cuff=0.006, wr=0.005)
-        sleeve('jacket', 0.017, 0.515, cuff=0.004, wr=0.005)
+        sleeve('tee', 0.008, 0.152, bell=0.013)
+        sleeve('dress', 0.005, 0.085, bell=0.010)
+        sleeve('shirt', 0.008, 0.505, cuff=0.005, wr=0.004, bell=0.006)
+        sleeve('hoodie', 0.016, 0.510, rib=1.0, cuff=0.006, wr=0.005, bell=0.004)
+        sleeve('jacket', 0.017, 0.515, cuff=0.004, wr=0.005, bell=0.005, over=0.027)
         sleeve('coverall', 0.012, 0.500, cuff=0.004, wr=0.005)
         M.tube([S(sy - d, r * k, zf * k, zb * k, -0.01, sx, w=aw(d)) for d, r, zf, zb in ARM_BARE], 12, 'arm')
         build_hand(M, G, F, s, n, lod)
+        if n == 'r':
+            # Unit V5: a phone in the right hand (the game shows it on about one townsperson in five and raises that arm
+            # to read it). In the bind pose it hangs in the fingers, screen forward, so with the elbow bent ~110 degrees
+            # its screen faces the eyes. A dark glass face on a thin case with a slightly paler edge.
+            hx, hy_, hz = s * G['sh'] + 0.004, sy - UPPER - FORE - 0.062 * G['hand'], -0.01 + 0.032
+            pw, ph, pt = 0.035, 0.072, 0.0042
+            M.tube([S(hy_ + ph + 0.001, 0, 0, 0, hz, hx), S(hy_ + ph, pw - 0.004, pt - 0.001, None, hz, hx, n=6, t=0.8),
+                    S(hy_ + ph - 0.004, pw, pt, None, hz, hx, n=8, t=0.85), S(hy_ - ph + 0.004, pw, pt, None, hz, hx, n=8, t=0.85),
+                    S(hy_ - ph, pw - 0.004, pt - 0.001, None, hz, hx, n=6, t=0.8), S(hy_ - ph - 0.001, 0, 0, 0, hz, hx)],
+                   8, 'phone', {'hand_r': 1.0}, min_lod=1, lod_segs=6)
 
         # Leg.
         th_, sh_, ft = 'thigh_' + n, 'shin_' + n, 'foot_' + n
@@ -1120,18 +1199,26 @@ def person(G, lod, F):
         def lw(y): return two(th_, sh_, (KNEE_Y + 0.04 - y) / 0.08)
         def Lg(y, rx, zf, zb, grow=0.0, cz=0.0, **kw):
             return S(y, rx * k + grow, zf * k + grow, zb * k + grow, cz, lx, w=lw(y), **kw)
-        def leg(mat, ease, hem, slim=0.0, cuff=0.0, wr=0.003, flare=0.0, min_lod=2):
+        def fall(y, rx, zf, zb, hang):
+            """Unit V5: below the knee a trouser leg falls straight from the knee to the shoe instead of following the calf
+            in like tights; `hang` is how much (1 = a straight leg as wide at the hem as at the knee)."""
+            if not hang or y > 0.60: return rx, zf, zb
+            q = hang * smooth((0.60 - y) / 0.10)
+            return max(rx, lerp(rx, 0.068, q)), max(zf, lerp(zf, 0.071, q)), max(zb, lerp(zb, 0.072, q))
+        def leg(mat, ease, hem, slim=0.0, cuff=0.0, wr=0.003, flare=0.0, min_lod=2, hang=0.0):
             """Crotch to hem. `slim` pulls the lower leg in toward the calf; `wr` folds the cloth at the knee and over the shoe."""
             secs = [Lg(0.945, 0, 0, 0)]
             for i, (y, rx, zf, zb, cz) in enumerate(TROUSER):
                 if y <= hem + 0.008: break
                 if y < 0.545 and slim:
                     b = at(BARE, y); rx, zf, zb = lerp(rx, b[0] + 0.006, slim), lerp(zf, b[1] + 0.006, slim), lerp(zb, b[2] + 0.006, slim)
+                rx, zf, zb = fall(y, rx, zf, zb, hang)
                 g = ease + (wr * (1.0 if i % 2 else -0.4) if 0.45 < y < 0.53 else 0.0)
                 secs.append(Lg(y, rx, zf, zb, g, cz))
             rx, zf, zb, cz = at(TROUSER, hem)
             if slim and hem < 0.545:
                 b = at(BARE, hem); rx, zf, zb = lerp(rx, b[0] + 0.006, slim), lerp(zf, b[1] + 0.006, slim), lerp(zb, b[2] + 0.006, slim)
+            rx, zf, zb = fall(hem, rx, zf, zb, hang)
             if hem < 0.2:
                 # The break: the cloth's weight folds it once across the front where it meets the shoe.
                 secs.append(Lg(hem + 0.056, rx, zf - 0.002, zb, ease, cz, hm=0.4))
@@ -1148,8 +1235,8 @@ def person(G, lod, F):
                 return p + Vector((0, h * lerp(-0.026, -0.008, (sin(a) + 1) / 2), 0))
             M.tube(secs, 12, mat, min_lod=min_lod, post=slope, disp=lambda a, sec: anat_leg(a, sec['c'].y, s, False),
                    uv='cleg', uvf=lambda f, sec: (f, clamp((sec['c'].y - 0.06) / 0.89)))
-        leg('trousers', 0.0, 0.100)
-        leg('jeans', -0.002, 0.108, slim=0.55, cuff=0.004, wr=0.004)
+        leg('trousers', 0.0, 0.100, hang=1.0)
+        leg('jeans', -0.002, 0.108, slim=0.55, cuff=0.004, wr=0.004, hang=0.45)
         leg('shorts', 0.004, 0.555, flare=0.008, wr=0.0)
         M.tube([Lg(y, rx, zf, zb, 0.0, cz) for y, rx, zf, zb, cz in BARE], 12, 'leg', disp=lambda a, sec, s=s: anat_leg(a, sec['c'].y, s, True))
         # Shoes, heel to toe. A sneaker's sole is pale rubber whatever the upper is; a boot has a dark one and a shaft up the shin.
@@ -1449,6 +1536,22 @@ def paint_shared():
     val = np.where(r < 0.29, 0.03, val) * np.where(r > 1.0, 0.6, 1.0)
     col = np.stack([val * 1.0, val * 0.96, val * 0.86], -1)
     out['iris'] = (np.clip(col, 0, 1), np.ones((h, w)))
+    # Unit V5: clumps for long hair's cards. Along x root (0) to tip (1), across y two variants of 28 rows. Each is a bundle
+    # of strands, full at the root, narrowing to a point, its strands ending at uneven lengths, with gaps between them.
+    w, h = ATLAS_PX['clump'][2:]
+    t = ((np.arange(w) + 0.5) / w)[None, :]
+    a = np.zeros((h, w)); band = h // 2
+    for k in range(2):
+        c = ((np.arange(band) + 0.5) / band * 2 - 1)[:, None]
+        wob = 0.10 * (vnoise(1, w, 1, 40, 60 + k)[0][None, :] - 0.5)
+        hw = 0.88 * (1 - 0.85 * t ** 1.15)
+        sn = vnoise(band, w, 2.2, 90, 62 + k)          # strands: fine across, long along
+        body = np.clip((hw - np.abs(c - wob) + 0.16 * (sn - 0.5)) * 9, 0, 1)
+        ln = 0.80 + 0.20 * vnoise(band, 1, 3, 1, 64 + k)[:, :1] - 0.30 * np.abs(c) ** 2
+        tip = np.clip((ln - t) / 0.04, 0, 1)
+        gaps = np.clip((sn - 0.22 - 0.40 * t) * 6 + (1 - t) ** 3, 0, 1)
+        a[k * band:(k + 1) * band] = body * tip * gaps
+    out['clump'] = (np.repeat((0.78 + 0.22 * vnoise(h, w, 2.5, 60, 66))[:, :, None], 3, 2), np.clip(a, 0, 1))
     return out
 
 
@@ -1786,14 +1889,34 @@ def occlusion(bm, M):
             F.append([nv + i for i in range(4)])
             trees[(part, cls)] = BVHTree.FromPolygons(V, F)
         return trees[(part, cls)]
+    # Unit V5: the arms and the body DO shade each other where they always hang close (the torso's sides under the arms,
+    # the inside of the upper arm): the game holds them 2-6 cm apart, which is still most of the sky. Without it a tee's
+    # sides and a sleeve's inside were as bright as its front, and a figure at walking distance looked flat-lit. The
+    # cross term is softer and fades out down the hip, where the hand swings clear.
+    xtrees = {}
+    def xtree(part, cls):
+        if (part, cls) not in xtrees:
+            who = {o for o in OCCLUDERS + ('arm', 'tee') if SLOT[o] != SLOT[part] or o == part}
+            F = [f for q in who for f in faces.get(q, []) if all(armv[i] != cls for i in f)]
+            xtrees[(part, cls)] = BVHTree.FromPolygons(V, F) if F else None
+        return xtrees[(part, cls)]
     ao = []
     for v in bm.verts:
         p = vpart[v.index]
         if p is None: ao.append(1.0); continue
         n = v.normal; t = n.orthogonal().normalized(); b = n.cross(t); o = v.co + n * 0.003; occ = 0.0; tr = tree(p, armv[v.index])
+        # (Only the body is shaded by the arms: an arm's own vertices start inside a flared top in the bind pose.)
+        xt = xtree(p, armv[v.index]) if CLS[p] in (SKIN_C, CLOTH) and p != 'head' and not armv[v.index] and v.co.z > 0.86 else None
+        # (Not over the shoulder's top, where the sleeve's cap lies on the body's shoulder and would black it out.)
+        xw = 0.55 * clamp((v.co.z - 0.90) / 0.16) * clamp((1.335 - v.co.z) / 0.05) if xt else 0.0
         for dx, dy, dz in DIRS:
-            hit = tr.ray_cast(o, t * dx + b * dy + n * dz, 0.16)
-            if hit[0] is not None: occ += 1 - hit[3] / 0.16
+            dr = t * dx + b * dy + n * dz
+            hit = tr.ray_cast(o, dr, 0.16)
+            h = 1 - hit[3] / 0.16 if hit[0] is not None else 0.0
+            if xw > 0:
+                hx = xt.ray_cast(o, dr, 0.20)
+                if hx[0] is not None: h = max(h, xw * (1 - hx[3] / 0.20))
+            occ += h
         a = 0.45 + 0.55 * max(0.0, 1 - occ / len(DIRS) * 1.3)
         # The head's own map carries its fine occlusion, so its vertices keep only the broad part of theirs.
         ao.append(max(a, 0.85) if CLS[p] == EYE_C else 0.25 + 0.75 * a if p == 'head' else a)

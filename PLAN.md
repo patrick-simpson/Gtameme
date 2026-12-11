@@ -41,6 +41,78 @@ the "Room 404" door, typed cheat words, the pun shop signs, the WDOOF billboard.
 Still owed: the pause-menu stat "Mistakes made: 0*" belongs to the M4 menu (the M1
 pause card shows it already).
 
+### Open items, V5: people look real at walking distance: Dec 11, ET
+
+Builder Opus. Judged at 3-15 m (the `mid` crowd view, a walking third-person player), not at 1 m. Files: `tools/blender/people.py`,
+`src/ent/character.ts`, `src/ent/characterAssets.ts` (one part appended), the four people files in public/models. Rig, 19 bones,
+morph slots, look lists, palettes and pick order, people count and instancing (one draw per body per level; 499 calls in the
+mid crowd before and after) unchanged; the only new part ('phone') is appended at the END of MATS/PARTS, so every older part
+keeps its index.
+What most broke the illusion at walking distance (scratch/people26/before/mid*.png): garments that hugged the body (a tee
+had no ease at all, trousers followed the calf like tights, tee sleeves were tubes), one even brightness from hat to shoes
+(nothing shaded the torso's sides or the lower legs, so a crowd in the shade looked studio-lit), long hair as a helmet with
+straight flaps and a cut-off bottom edge, stiff arms (elbows nearly straight), and nobody doing anything with their hands.
+What was built:
+- Garments with ease and hang (people.py): a tee 4 mm off the chest and hanging straight from it (flare 13 mm at the hem),
+  shirts 16 mm, a jacket's skirt standing out over the hips (27 mm); sleeves open out toward their end (`bell`: a tee's
+  sleeve 13 mm clear of the arm at its hem, long sleeves widen down the forearm before the cuff); under a jacket the tee's
+  open sleeve has room (`over`; it first showed through as a dark band). Trousers fall straight from the knee to the shoe
+  (`fall()`: as wide at the hem as at the knee, jeans halfway). Skirts and dresses hang in soft flutes that deepen toward
+  the hem instead of a smooth cone.
+- Cloth and hair that swing (character.ts `pcSwing`, one new row texel SWING0 = sin/cos of the stride phase and how much of
+  a walk it is): skirts and dresses below the hips sway a beat behind the hips, trail 2 cm behind a walker and bob twice a
+  stride; a jacket's and shirt's skirt and long hair's ends sway and trail a little. Bind-pose space, so every level of
+  detail and the shadow pass agree; nothing when standing, sitting, driving or ragdolled.
+- Arms take the body type (`pcHeft`, the free m[7] slot as before): round the arm's own axis, a heavy person's upper arm
+  up to ~1 cm fuller (more at the back), the forearm 5 mm; a slim person's thinner. Sleeves move with them.
+- Shading: the baked vertex occlusion now lets the arms shade the body where they always hang close (torso sides, under
+  the arm; softer, fading out down the hip and off the shoulder's top); a body-scale sky occlusion on the indirect light
+  (0.70 at the feet -> 1.0 at the shoulders) so legs and hems are darker than shoulders, as in any photo in the shade;
+  sunlight through thin skin (ears, the nose's wings glow red when back-lit, only where the shadow map says the sun
+  reaches). Relaxed arms hang with the elbow a little more bent (0.22 -> 0.30 rad).
+- Hair: long hair gets 26 alpha-tested clump cards near (11 middle) over its sides and back, each a bundle of strands
+  (new atlas region `clump`, 256x56 in free space) that narrows to a point, lengths uneven, hanging a little further out
+  the lower they go: the outline and the bottom edge break into clumps instead of a straight cut. The long-hair hairline
+  is one soft arc (the widow's peak and the dip either side of it cut the notch in U6's faces6).
+- Accessories: about one townsperson in five carries a phone in the right hand (from the look's seed, the same rule as the
+  bag's colour, no look list touched; never a player's look, never a uniform) and reads it while standing or walking:
+  forearm up, the hand in front of the chest, head bowed (`phoneOver`, eased in and out; drops for aiming, emotes, fire,
+  cars, ragdolls). 64 triangles, near and middle levels.
+- Switch: `?pv5=0` turns off the game half (arm body type, swing, light through ears, sky occlusion, phones; not the elbow bend
+  or anything in the files).
+Triangles (LOD0 / LOD1 / LOD2): m 37,730 / 9,072 / 1,762 -> 38,618 / 9,274 / 1,790; f 37,698 / 9,160 / 1,782 -> 38,586 /
+9,230 / 1,810; the default outfit shows 11,812 near, as before. Whole files 49,682 (m) / 49,626 (f) tris, under budget.
+Download: person_m/f.glb in public 2.29 -> 2.35 MB each; shipped (optimize.mjs) about 1,030 -> 1,057 / 1,056 kB; people_c.webp
+141 -> 145 kB, people_n unchanged. People total shipped about 2.26 -> 2.32 MB (+~0.06 MB of the 0.6 MB allowance).
+budgets.json untouched: both files are under their U7 budgets (2,359,920 / 2,361,848 B; 49,988 / 50,066 tris);
+`node tools/models/check.mjs` all OK.
+GPU (old files + old code A / new B, swapped on disk, interleaved twice, best of the runs): 8 people at 2-5 m
+(people26/bench.mjs) A 3.08 / 3.25 ms, B 3.22 / 3.10 ms: no cost the bench can see; mid crowd, 14 people at 3-12 m
+(people26/benchmid.mjs) A 3.02 / 3.05, B 3.14 / 3.16 ms: about +0.1 ms (allowance +0.3). This laptop's timings were noisy
+today (later samples in a run jump to 5-20 ms); the first, settled sample is the one quoted.
+Tests: net/people.mjs, net/ragdoll.mjs, fire/*.mjs (8, props.mjs included) --noshots, fx/effects.mjs, fuel/fuel.mjs,
+touch/overlap.mjs, voices/play.mjs ALL PASS (scratch/people26/tests.log); boots "errors": [] at high, q=low, the mainland
+(q=medium&bridge=8&stage=4) and --mobile; `npx tsc --noEmit` clean; check.mjs 49 OK.
+Pictures scratch/people26/: before/ and after/ (same fixed people and the same fixed player look; people22's views plus
+`mid2` (afternoon, side light), `mid3` (morning, against the light), `midnear` (3-6 m), `nightmid`, `playerwalk`),
+before_low_phone/ and after_low_phone/, before/faces6 and after/faces6, cmp_<view>.png and cmp_phone_<view>.png pairs,
+crops_mid.png, crops_midnear.png, crops_mid2.png, crops_nightmid.png, crops_lamp.png, crops_playerwalk.png (top before),
+crops_faces6_before_after.png, blender/ (after) and blender_before/ person_<m|f>_<faces|body|wardrobe|hands>.jpg,
+boot_*.png. shots.mjs, faces6.mjs, bench.mjs, benchmid.mjs there re-take them; old/ holds the old files for A/B.
+Honest judgement at play distance: the crowd reads less like painted mannequins: tees and shirts hang and their sleeves
+stand off the arm, trousers fall straight onto the shoe, legs are darker than shoulders so figures sit in the light of the
+street, long hair ends in clumps, and people on their phones are the first thing in the crowd that looks like behaviour,
+not a pose. They are still game people: cloth is still a shape plus a swing (no simulated folds that change with the
+pose), faces at 3-6 m are smooth and evenly coloured, hands are stiff, the beige crotch patch on pale trousers is still
+there, brim-shadowed sockets are still darker than a photo, the tee hem flares a little like a skirt on some, and in the
+Blender preview sheets (not in the game) a tee's and shirt's shoulder top shows a dark patch. Owed to V6: (1) faces at
+3-6 m (the face is a smooth light-coloured disc: stronger brow/eye shadow, nasolabial shading, darker lips and brows at
+distance, skin tone variation); (2) cloth folds that follow the pose (elbow and knee bends crease the sleeve/leg, a
+cheap per-bone-angle fold field); (3) hands with a relaxed curl and a thumb that reads at 5 m; (4) a phone screen that
+glows at night and lights the face; shoulder bags and scarves in winter (same seed rule); (5) hair cards at the crown and
+on medium cuts (bob, curls), and the pony tail as clumps; (6) gait variety (stride length, arm swing and speed per person
+are close to uniform).
+
 ### Open items, V4: car doors mirror the street too: Dec 11, ET
 
 Builder. Files: `src/ent/vehicle.ts` (Vehicles.behind(), carRev next to carSsr, the coat and glass hooks), `src/core/post.ts`
