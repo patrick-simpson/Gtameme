@@ -29,7 +29,7 @@ import { RailService } from '../sim/rail';
 import { FerryService } from '../sim/ferry';
 import { Police } from '../sim/police';
 import { FireDept } from '../sim/fire';
-import { Post } from './post';
+import { Post, carSsr } from './post';
 import { flip } from './flip';
 import { ShaderWarmup } from './warmup';
 import { Fx } from '../fx/particles';
@@ -403,6 +403,7 @@ export class Game {
     flip.swap();
     if (this.post?.enabled) this.post.render();
     else {
+      carSsr.uSsrOn.value = 0; // the car reflections' copy of the last frame is not being kept
       this.renderer.setRenderTarget(null);
       this.renderer.render(this.scene, this.camera);
     }

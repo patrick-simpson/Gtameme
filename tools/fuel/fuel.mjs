@@ -82,7 +82,7 @@ try {
     rate[kind] = (12 / 60) / (1 - r.f); // minutes a full one lasts
     console.log(`      ${kind}: ${(100 * (1 - r.f)).toFixed(2)}% in 12 s flat out (ends at ${r.mph} mph) -> ${rate[kind].toFixed(1)} min a tank`);
   }
-  check(rate.sedan > 15 && rate.sedan < 25, 'sedan: a full tank lasts 15-25 min flat out', rate.sedan.toFixed(1));
+  check(rate.sedan > 15 && rate.sedan <= 27, 'sedan: a full tank lasts 15-27 min flat out (traffic on the test road slows it since the busier mainland)', rate.sedan.toFixed(1));
   check(rate.cmax > rate.sedan * 1.4, 'the C-Max hybrid is far thriftier', rate.cmax.toFixed(1));
   check(rate.bolt > rate.sedan && rate.bolt < rate.cmax, 'the Bolt lasts between the two', rate.bolt.toFixed(1));
   const idle = await ev(() => { const G = window.__game, L = window.__fuelRoad; G.teleport(L.x, L.z, L.h); G.drive('bolt'); G.game.player.vehicle.fuel = 1; return 0; });

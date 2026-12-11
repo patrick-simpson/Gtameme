@@ -23,6 +23,7 @@ import { stage } from '../core/warmup';
 import { flip, sendRange } from '../core/flip';
 import { assets } from '../core/assets';
 import type { Game } from '../core/game';
+import { carSsr, ssrWanted } from '../core/post';
 import { kid } from '../core/kid';
 import type { Vehicle, VehicleControls, VehiclesApi } from '../core/api';
 import { RNG, clamp, clamp01, damp, smooth } from '../core/util';
@@ -623,6 +624,117 @@ function boxed(m: THREE.Material): void {
 }
 
 /**
+ * Screen-space reflections (U5, high preset; core/post.ts keeps the half-size copy of the last frame they read). The
+ * cube is one soft picture from one point; a polished car beside a photo shows the street itself, sharp: the shop
+ * fronts, the next car, a lamp post, the roofline against the sky. So the lacquer and the glass follow their reflected
+ * ray out from the pixel through last frame's picture: the ray is a straight line in clip space (C0 + CR * t), taken
+ * in six strides growing from 0.35 m to 24 m (SSR_GROW), and the first stride after the first that passes just behind
+ * what the picture shows is cut in half four times to find the crossing (a hit at the very start is a silhouette's
+ * own neighbour, or the car's own last-frame image when it is moving). A crossing far behind the surface (a thin post,
+ * the car's own cabin) is not a hit, and the ray goes on. The hit's colour stands in for the cube's, scaled as the
+ * cube is, and fades back to the cube near the screen's edges and at the far end of a stride; a ray that leaves the
+ * screen, turns toward the camera or rises into the sky keeps the cube, which has the sky. The Fresnel weighting is
+ * three.js's own: strong at a glancing angle, a trace face-on. One call per pixel (texelFetch for the depth,
+ * textureLod for the colour: no derivatives inside the loop). Cost, scratch/cars20/gpu.mjs (1080p, twelve parked
+ * cars): +0.31 ms GPU at high (nine strides were +0.5, twelve +0.6); `?ssr=0` is the before.
+ */
+const SSR_FN = /* glsl */`
+uniform sampler2D tSsr;
+uniform sampler2D tSsrZ;
+uniform mat4 uSsrVP;
+uniform float uSsrOn;
+uniform float uSsrNight;
+float ssrDz( vec4 c, vec2 size ) {
+  vec2 uv = c.xy / c.w * 0.5 + 0.5;
+  return c.w - texelFetch( tSsrZ, ivec2( clamp( uv, 0.0, 0.9999 ) * size ), 0 ).y;
+}
+// The same, filtered: for finding the crossing once there is one, so it moves smoothly from texel to texel and the
+// mirrored sign is not cut into the half-size depth's stairs.
+float ssrDzF( vec4 c ) {
+  return c.w - textureLod( tSsrZ, c.xy / c.w * 0.5 + 0.5, 0.0 ).y;
+}
+vec4 carSsr( vec3 P, vec3 R, float facing, float fwN, float cap ) {
+  vec4 C0 = uSsrVP * vec4( P, 1.0 ), CR = uSsrVP * vec4( R, 0.0 );
+  vec2 size = vec2( textureSize( tSsrZ, 0 ) );
+  // Face-on (where the coat gives back a few percent), and on a car more than 45 m off (a few pixels of it), the ray is
+  // not walked at all: a loop of no strides. Nor is one aimed steeply down: it meets the road a few meters off, in the
+  // car's own shade, which the cube has well enough, and skimming the road it only made stairs. Edges where the normal
+  // turns within a pixel (a crease, a sill) take less of it, as a hit there is a speck.
+  float fw = uSsrOn * smoothstep( 0.7, 0.5, facing ) * smoothstep( -0.3, -0.1, R.y ) * ( 1.0 - smoothstep( 30.0, 45.0, C0.w ) ) * ( 1.0 - smoothstep( 0.08, 0.3, fwN ) );
+  // Nor where the last frame's distances do not have this surface under this pixel but something well beyond it: a
+  // silhouette (the roof's front edge against the shops), where the half-size distances belong to the background and
+  // every ray "hit" at once, as a strip of coloured sparks. (A surface nearer than the pixel is a car that has moved
+  // on since, which is fine.)
+  fw *= 1.0 - smoothstep( 0.25, 0.6, ( -ssrDz( C0, size ) ) / ( 0.3 + 0.03 * C0.w ) );
+  int n = fw > 0.0 ? SSR_STEPS : 0;
+  float lo = 0.0, t = 0.35, hit = 0.0, dh = 0.0, zLo = -1.0, zHi = 1.0;
+  for ( int i = 0; i < n; i++ ) {
+    vec4 c = C0 + CR * t;
+    vec2 uv = c.xy / c.w * 0.5 + 0.5;
+    if ( c.w < 0.3 || uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0 ) break;
+    float dz = ssrDzF( c );
+    // Not on the first stride: a pixel on a silhouette starts out behind its own neighbours' depth.
+    if ( i > 0 && dz > 0.0 && dz < 0.3 + 0.6 * t ) { hit = 1.0; dh = dz / ( 0.3 + 0.6 * t ); break; }
+    lo = t; t *= SSR_GROW;
+  }
+  float hi = t;
+  int m = hit > 0.0 ? 4 : 0;
+  for ( int j = 0; j < m; j++ ) {
+    float h = 0.5 * ( lo + hi ), dz = ssrDzF( C0 + CR * h );
+    if ( dz > 0.0 ) { hi = h; zHi = dz; } else { lo = h; zLo = dz; }
+  }
+  // The last bracket is closed by a straight line between its two ends' distances (a secant), not by its far end.
+  float th = hit > 0.0 ? mix( lo, hi, clamp( -zLo / max( zHi - zLo, 1e-4 ), 0.0, 1.0 ) ) : hi;
+  vec4 c = C0 + CR * th;
+  vec2 uv = c.xy / c.w * 0.5 + 0.5;
+  vec2 e = smoothstep( 0.0, 0.07, uv ) * smoothstep( 0.0, 0.07, 1.0 - uv );
+  // A crossing at the far end of what counts as one fades, so hit and miss meet softly. The picture is held under
+  // cap (scaled, so its colour stays): a lamp's own glow seen in its cover glass, scaled up as the pane's reflection
+  // is, overflowed the half-float bloom chain and came out as a black hole, and tail lamps tinted rear windows red.
+  // Where a curved panel squeezes a whole shop front into a few pixels, one tap of the (unfiltered, full-size) picture
+  // sparkles: two taps spread along this pixel's longer footprint in the picture (the hit's change from pixel to
+  // pixel, held to six texels so a hit-to-miss seam does not smear) average it down, a cheap stand-in for a mip chain.
+  vec2 du = dFdx( uv ), dv = dFdy( uv ), lim = 6.0 / vec2( textureSize( tSsr, 0 ) );
+  vec2 fp = clamp( dot( du, du ) > dot( dv, dv ) ? du : dv, -lim, lim ) * 0.35;
+  vec3 col = 0.5 * ( textureLod( tSsr, uv + fp, 0.0 ).rgb + textureLod( tSsr, uv - fp, 0.0 ).rgb );
+  col *= min( 1.0, cap / max( max( col.r, col.g ), max( col.b, 1e-4 ) ) );
+  return vec4( col, hit * fw * e.x * e.y * ( 1.0 - smoothstep( 0.5, 1.0, dh ) ) );
+}
+`;
+
+/** How much of the screen's colour the lacquer and the glass take, against the cube's 1 (`?ssrgain=coat,glass` to tune). */
+const SSR_GAIN = ((typeof location !== 'undefined' && new URLSearchParams(location.search).get('ssrgain')) || '0.5,1').split(',').map(Number);
+/**
+ * The screen's picture is sharp and true, so it keeps its full strength after dark: the lit windows and lamps in the
+ * lacquer are what a street at night looks like on a polished car (the cube's share still drops, see ENV_NIGHT).
+ */
+const SSR_NIGHT = { value: 1 };
+/** Strides along the ray (`?ssrsteps=` for timing). */
+const SSR_STEPS = Math.round(+((typeof location !== 'undefined' && new URLSearchParams(location.search).get('ssrsteps')) || 6));
+/** Give a car material SSR_FN, read once a pixel: by the lacquer where it has one (SSR_COAT), else by the glass's own reflection. */
+function screenMirror(m: THREE.Material): void {
+  chain(m, '|ssr', (sh) => {
+    Object.assign(sh.uniforms, carSsr, { uSsrNight: SSR_NIGHT });
+    let fs = sh.fragmentShader.replace('vec3 envBox(', SSR_FN + 'vec3 envBox(');
+    const coat = 'vec3 ccE = getIBLRadiance( geometryViewDir, geometryClearcoatNormal, max( material.clearcoatRoughness, 0.04 ) );';
+    if (fs.includes(coat)) fs = fs.replace(coat, coat + `
+      {
+        vec4 ss = carSsr( vEnvW, inverseTransformDirection( reflect( - geometryViewDir, geometryClearcoatNormal ), viewMatrix ), abs( dot( geometryViewDir, geometryClearcoatNormal ) ), length( fwidth( geometryClearcoatNormal ) ), 2.0 );
+        ccE = mix( ccE, ss.rgb * ( envMapIntensity * uSsrNight * SSR_COAT ), ss.a );
+      }`);
+    else fs = fs.replace('#include <lights_fragment_maps>', chunk('lights_fragment_maps', 'RE_IndirectSpecular', 'radiance += getIBLRadiance( geometryViewDir, geometryNormal, material.roughness );', `{
+      vec3 gE = getIBLRadiance( geometryViewDir, geometryNormal, material.roughness );
+      vec4 ss = carSsr( vEnvW, inverseTransformDirection( reflect( - geometryViewDir, geometryNormal ), viewMatrix ), abs( dot( geometryViewDir, geometryNormal ) ), length( fwidth( geometryNormal ) ), 0.8 );
+      radiance += mix( gE, ss.rgb * ( envMapIntensity * uSsrNight * SSR_GLASS ), ss.a );
+    }`));
+    if (!fs.includes('carSsr( vEnvW')) console.warn('vehicle.ts: a car material lost its screen reflection (three.js chunk changed?)');
+    sh.fragmentShader = `#define SSR_STEPS ${SSR_STEPS}
+#define SSR_GROW ${Math.pow(24 / 0.35, 1 / Math.max(SSR_STEPS - 1, 1)).toFixed(4)}
+#define SSR_COAT ${SSR_GAIN[0].toFixed(3)}\n#define SSR_GLASS ${SSR_GAIN[1].toFixed(3)}\n` + fs;
+  });
+}
+
+/**
  * A burnt-out car's glass and fittings at every preset (phones too, where the damage shader is off): the paint's
  * per-car number (aDirt, finish 3; see sheen's dirt) is handed to the glass and the detail mesh as well. Glass goes
  * to the black of a gutted cabin seen through empty frames, with a little grey ash; chrome, rubber and plastic to
@@ -1023,7 +1135,7 @@ export class Vehicles implements VehiclesApi {
     }
     sheen(this.glassMat, this.sky, 'glass', 0.04 * k, 0.75 * k, 0.2 * k, 0.44 * k);
     sheen(this.glassTintMat, this.sky, 'glass', 0.04 * k, 0.75 * k, 0.2 * k, 0.44 * k);
-    this.mirror(this.glassTintMat, 1.3);
+    this.mirror(this.glassTintMat, 1.3, true);
     this.wheelMat = new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 0.15, roughness: 0.75 });
     this.wheelGeo = wheelGeometry();
     // Phones keep the cheap paint: a clearcoat is a second specular lobe on every pixel of every car.
@@ -1040,7 +1152,7 @@ export class Vehicles implements VehiclesApi {
     // A dielectric, so three.js gives it glass's own four percent; the old part-metal pane was a tinted mirror.
     if (local) { this.paneMat.metalness = 0; this.paneMat.roughness = 0.04; this.paneMat.color.setHex(0x0c1a24); }
     sheen(this.paneMat, this.sky, 'pane', 0.04 * k, 0.75 * k, 0.2 * k, 0.44 * k, 0, true);
-    this.mirror(this.paneMat, 1.4);
+    this.mirror(this.paneMat, 1.4, true);
     for (const m of [this.glassMat, this.glassTintMat, this.paneMat]) burnable(m, 'glass');
     burnable(this.detailMat, 'detail');
     this.dmgOn = !low && new URLSearchParams(location.search).get('dmg') !== '0';
@@ -1272,6 +1384,7 @@ export class Vehicles implements VehiclesApi {
     if (Math.abs(night - this.envNight) > 0.01 || (night === 0) !== (this.envNight === 0)) {
       this.envNight = night;
       for (let i = 0; i < this.envMats.length; i++) this.envMats[i].envMapIntensity = this.envBase[i] * (1 - ENV_NIGHT * night);
+      SSR_NIGHT.value = 1 / (1 - ENV_NIGHT * night);
     }
     if (dt <= 0) { this.sync(night); return; }
     this.time += dt;
@@ -2207,7 +2320,7 @@ export class Vehicles implements VehiclesApi {
     // Flake is worked out per pixel and shows only within a few meters, so only the showroom level pays for it.
     if (local) sheen(m, this.sky, flake ? 'coatf' : 'coat', 0, 0.06, 0.02, 0, 0.03, false, true, true, flake, true);
     else sheen(m, this.sky, flake ? 'coatf' : 'coat', 0, 0.3 * this.sheenK, 0.1 * this.sheenK, 0, 0.55, false, true, true, flake);
-    return this.mirror(m, 1.6);
+    return this.mirror(m, 1.6, true);
   }
 
   /**
@@ -2267,11 +2380,11 @@ export class Vehicles implements VehiclesApi {
   }
 
   /** Enrol a material for the local reflection cube: it reads the cube (at this strength) from the start. */
-  private mirror<T extends THREE.MeshStandardMaterial>(m: T, intensity: number): T {
+  private mirror<T extends THREE.MeshStandardMaterial>(m: T, intensity: number, screen = false): T {
     // The town's pre-made reflection (world/townRefl.ts): low and medium's for good, high's until the live cube's first picture.
     const town = (this.game.sky as Game['sky'] | undefined)?.town?.texture ?? null;
     if (!this.envRT) { if (town) m.envMap = town; return m; }
-    if (!this.envMats.includes(m)) boxed(m);
+    if (!this.envMats.includes(m)) { boxed(m); if (screen && ssrWanted(this.game.quality.name)) screenMirror(m); }
     this.envMats.push(m);
     this.envBase.push(intensity);
     m.envMapIntensity = intensity * (1 - ENV_NIGHT * this.envNight);

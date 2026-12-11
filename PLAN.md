@@ -88,6 +88,42 @@ pause card shows it already).
    out of the sight line (in progress with M3).
 5. **A reset button** ("Start over" on the pause card, and hold Backspace) (in
    progress with M3).
+### Fixes, U5: cars mirror the street: Dec 10, ET
+
+Builder Opus. Owner item 2 ("crisp mirror reflections (screen-space reflections)"). Files: `src/core/post.ts`,
+`src/ent/vehicle.ts`, `src/core/game.ts` (one line). High preset only; medium, low and phones unchanged.
+- How: the car lacquer and glass march their reflected ray through the LAST frame, inside their own shader: colour from
+  the scene target (full size, linear; legal to read while drawing because the target is multisampled, the texture
+  is the resolve), view distance from the occlusion pass's half-size target (.y), projected with last frame's camera
+  (carSsr.uSsrVP), so the picture slides correctly as car or camera moves; movers are one frame late. Six clip-space
+  strides 0.35 -> 24 m, a hit needs a free stride first and passes within 0.3 + 0.6t of the surface, then four
+  bisections. Falls back to the box-projected cube (unit 7b) at screen edges, off-screen, toward the camera, into
+  the sky, face-on (NdotV > 0.6, where Fresnel is a trace), on cars past 30-45 m, on rays aimed steeply down (only
+  made stairs on the road), on creases (fwidth of the normal) and on silhouettes (where last frame's distance under
+  the start pixel is well beyond the surface: the roof's front edge against the shops had sparkled). The march reads
+  the half-size distances filtered and closes the last bracket with a secant; the colour is two taps along the
+  hit's footprint in the picture (a cheap mip), so a squeezed sign on a bonnet is soft, not stair-stepped. Colour
+  held under 2x white on paint and 0.8x on glass, hue kept (a lamp's glow in its own cover glass overflowed the
+  half-float bloom chain into a black hole; tail lamps tinted rear glass red). Strength: coat 0.5, glass 1.0 of the cube's
+  scale, kept at full strength after dark (the cube's ENV_NIGHT cut does not apply), so lit windows show in hoods.
+  Off with the occlusion pass off or without multisampling (`?aa=fxaa`, governor "FXAA alone"). A separate half-size
+  copy pass was tried first: +0.5 ms on its own, dropped.
+- Switches: `?ssr=0` (the before), `?ssrsteps=N`, `?ssrgain=coat,glass`.
+- Cost (scratch/cars20/gpu.mjs, 1080p, twelve parked cars, GPU timer, 3 interleaved boots each): 13.21 ms
+  [13.18-13.23] -> 13.49 [13.45-13.52] first; after the lead's repair round (silhouette test, filtered secant,
+  two-tap colour) 13.24 [13.16-13.35] -> 13.55 [13.54-13.56], +0.31 ms (street view +0.40, close +0.22); a four-tap
+  colour filter was +0.41. Nine strides were +0.5, twelve +0.6. Draw calls unchanged (448/448 in the shot set). flipcheck --q high bad:0 (it runs without AA, so SSR
+  is off there). No WebGL warnings (scratch/cars20/glwarn.mjs, high and aa=fxaa).
+- Seen: hoods and boots mirror the shop signs and facades across the street, sharp, sliding over the bonnet in the
+  moving sequence; the C-Max's tail and the Bolt's nose mirror the taxi between them; at night lit shop windows
+  in the bonnet. Pictures scratch/cars20/ (before_summer, after_summer, nossr_summer; cmp_*.png).
+- Tests: tools/fire/*.mjs, fx/effects, fuel, touch/overlap, voices/play all PASS; 14 kinds load at high and q=low;
+  boots errors [] at high, q=low, mainland medium, phone, aa=fxaa; tsc clean.
+Owed: a flank seen face-on mirrors what is behind the camera, which is never on screen, so doors in side views keep
+the soft cube (only a planar or per-car probe could fix that); a thin red line can show on a C-Max spoiler at night
+(its own high stop lamp); no roughness blur (all SSR surfaces are near-mirror); wet roads not done (the same march could run on puddle pixels
+of the road shader for about the same cost per pixel, but roads cover far more of the screen: budget it separately).
+
 ### Fixes, U10: every voice American, louder and clearer: Dec 10, ET
 
 Builder Opus. Owner (Dec 10 evening): "the speech needs to be louder and clearer and more articulate. They should have an

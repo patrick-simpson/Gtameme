@@ -55,6 +55,29 @@ const AO_FADE = 150;
 export const nightBloom = { scale: 1 };
 const AO_STRENGTH = 0.92;
 
+/**
+ * Screen-space reflections for the cars (U5, high preset). The car lacquer and glass (ent/vehicle.ts, carSsr) march
+ * their reflected ray through the LAST frame: its colour as the scene target still holds it (tSsr, full size, linear)
+ * and its view distance as the occlusion pass left it (tSsrZ: half size, .y), projected with that frame's camera
+ * (uSsrVP), so the picture lies where the world was and slides correctly however the camera moved; only things that
+ * moved in that frame are one frame late. Where the ray finds nothing on screen (off the edge, behind the camera, into
+ * the sky) the cars keep the street cube. No pass and no copy of its own: a separate half-size copy measured +0.5 ms.
+ * Reading the scene target while the scene is drawn is legal only because it is multisampled (the draw goes to the
+ * samples, the texture is the resolve); without samples (`?aa=fxaa`, the governor's "FXAA alone") or without the
+ * occlusion pass the reflections switch off. Nothing on medium and low, or with `?ssr=0`.
+ */
+export const carSsr = {
+  tSsr: { value: null as THREE.Texture | null },
+  tSsrZ: { value: null as THREE.Texture | null },
+  uSsrVP: { value: new THREE.Matrix4() },
+  /** 0 until the first copy exists, and while the scene is drawn without post (the copy would be stale). */
+  uSsrOn: { value: 0 },
+};
+/** Whether this visit's cars reflect the screen: the high preset, unless `?ssr=0`. */
+export function ssrWanted(quality: string): boolean {
+  return quality === 'high' && (typeof location === 'undefined' || new URLSearchParams(location.search).get('ssr') !== '0');
+}
+
 const VERT = /* glsl */ `
 varying vec2 vUv;
 void main() {
@@ -428,6 +451,9 @@ export class Post {
   private readonly aoA: THREE.WebGLRenderTarget;
   private readonly aoB: THREE.WebGLRenderTarget;
   private readonly mips: THREE.WebGLRenderTarget[] = [];
+  /** Whether the cars read the last frame (carSsr), and whether there is a last frame yet. */
+  private readonly ssr: boolean;
+  private ssrPrev = false;
 
   private readonly fsScene = new THREE.Scene();
   private readonly fsCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
@@ -463,6 +489,7 @@ export class Post {
     this.aoA = small(THREE.RGFormat);
     this.aoB = small(THREE.RGFormat);
     for (let i = 0; i < this.tier.levels; i++) this.mips.push(small(THREE.RGBAFormat));
+    this.ssr = ssrWanted(q.name);
 
     const tex = (t: THREE.Texture | null = null): THREE.IUniform => ({ value: t });
     const v2 = (): THREE.IUniform => ({ value: new THREE.Vector2() });
@@ -509,6 +536,7 @@ export class Post {
     const hw = Math.ceil(W / 2), hh = Math.ceil(H / 2);
     this.aoA.setSize(hw, hh);
     this.aoB.setSize(hw, hh);
+    this.ssrPrev = false;
     let mw = hw, mh = hh;
     for (const m of this.mips) {
       m.setSize(mw, mh);
@@ -526,7 +554,7 @@ export class Post {
    * composite's edge smoothing. The target is rebuilt on its next use.
    */
   setAA(samples: number, fxaa: boolean): void {
-    if (this.sceneRT.samples !== samples) { this.sceneRT.samples = samples; this.sceneRT.dispose(); }
+    if (this.sceneRT.samples !== samples) { this.sceneRT.samples = samples; this.sceneRT.dispose(); this.ssrPrev = false; }
     this.fxaa = fxaa;
   }
 
@@ -551,8 +579,14 @@ export class Post {
       this.setSize(s.x, s.y, r.getPixelRatio());
     }
 
+    // The cars may read the last frame only while it is there, multisampled, with its distances (see carSsr).
+    const ssr = this.ssr && this.ssrPrev && this.sceneRT.samples > 0;
+    carSsr.tSsr.value = ssr ? this.sceneRT.texture : null;
+    carSsr.tSsrZ.value = ssr ? this.aoA.texture : null;
+    carSsr.uSsrOn.value = ssr ? 1 : 0;
     r.setRenderTarget(this.sceneRT);
     r.render(g.scene, cam);
+    if (this.ssr) carSsr.uSsrVP.value.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
 
     const auto = r.autoClear;
     r.autoClear = false;
@@ -571,6 +605,7 @@ export class Post {
       bu.tAO.value = this.aoB.texture; dir.set(0, 1 / this.aoA.height);
       this.draw(this.blurMat, this.aoA);
     }
+    this.ssrPrev = this.aoOn;
 
     // ── Bloom ──
     // By day only what is brighter than a sunlit white wall may glow; after
@@ -644,6 +679,7 @@ export class Post {
     this.sceneRT.dispose();
     this.aoA.dispose();
     this.aoB.dispose();
+    if (this.ssr) { carSsr.tSsr.value = carSsr.tSsrZ.value = null; carSsr.uSsrOn.value = 0; }
     for (const m of this.mips) m.dispose();
     for (const m of [this.aoMat, this.blurMat, this.brightMat, this.downMat, this.upMat, this.compMat]) m.dispose();
     this.photoMat?.dispose();
