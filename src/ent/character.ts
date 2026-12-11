@@ -39,7 +39,7 @@ import { groundAt } from '../world/plan';
 import { waterLevelAt } from '../world/mainland';
 import { lampHeads } from '../world/lampHeads';
 import type { Ragdolls } from './ragdoll';
-import { BONES, MORPHS, PARTS, loadPeople, type BodyKind, type PersonAsset } from './characterAssets';
+import { BONES, MORPHS, PARTS, loadPeople, loadPeopleMaps, type BodyKind, type PeopleMaps, type PersonAsset } from './characterAssets';
 
 export type HairCut = 'crop' | 'part' | 'long' | 'bob' | 'tail' | 'bun' | 'curls' | 'afro' | 'bald';
 export type TopKind = 'tee' | 'shirt' | 'hoodie' | 'jacket' | 'coverall' | 'dress';
@@ -307,6 +307,10 @@ function put(D: Float32Array, o: number, J: Float32Array, b: number, m: Float64A
  */
 /** Night fill on people (0 by day): a soft moonlit-blue lift so a figure away from the lamps still reads. Written by People.update. */
 const FILL = { value: 0 };
+/** 1 while the scene draws into a multisampled target (post's sceneRT), so hair coverage can go through alpha to coverage. */
+const A2C = { value: 0 };
+/** `?pa2c=0`: hair coverage by the plain alpha test even on a multisampled target (A/B). */
+const PEOPLE_A2C = new URLSearchParams(location.search).get('pa2c') !== '0';
 const QS = new URLSearchParams(location.search);
 /** `?pfill=1` for the old night fill, `?plamp=0` without the street lamps' light (A/B switches, unit 9). */
 const PEOPLE_FILL = +(QS.get('pfill') ?? 0.14);
@@ -350,6 +354,23 @@ float pcJoint(vec3 b) {
 }
 `;
 
+/**
+ * A tangent-space normal from the map without tangents: the frame comes from the screen derivatives of the position
+ * and the UVs (three's perturbNormal2Arb). A vertex with no picture has UVs that do not move, so its frame is zero
+ * and the normal comes back unchanged.
+ */
+const PERTURB_GLSL = `
+vec3 pcPerturb(vec3 p, vec3 n, vec3 mapN, vec2 uv) {
+  vec3 q0 = dFdx(p), q1 = dFdy(p);
+  vec2 st0 = dFdx(uv), st1 = dFdy(uv);
+  vec3 q1p = cross(q1, n), q0p = cross(n, q0);
+  vec3 T = q1p * st0.x + q0p * st1.x, B = q1p * st0.y + q0p * st1.y;
+  float det = max(dot(T, T), dot(B, B));
+  float sc = det == 0.0 ? 0.0 : inversesqrt(det);
+  return normalize(T * (mapN.x * sc) + B * (mapN.y * sc) + n * mapN.z);
+}
+`;
+
 /** Most contact shadows drawn at once (the nearest people within CONTACT_DIST). */
 const CONTACT_MAX = 48, CONTACT_DIST = 40;
 /**
@@ -379,13 +400,16 @@ void main() { float r = length(vUv); float a = (0.55 * pow(1.0 - smoothstep(0.0,
 }
 const CM = new THREE.Matrix4(), CQ = new THREE.Quaternion(), CP = new THREE.Vector3(), CS = new THREE.Vector3(), CY = new THREE.Vector3(0, 1, 0);
 
-function skinned(tex: THREE.DataTexture, lit: boolean, morph: boolean, pbr: boolean): (shader: { vertexShader: string; fragmentShader: string; uniforms: Record<string, THREE.IUniform> }) => void {
+function skinned(tex: THREE.DataTexture, lit: boolean, morph: boolean, pbr: boolean, maps: PeopleMaps | null = null): (shader: { vertexShader: string; fragmentShader: string; uniforms: Record<string, THREE.IUniform> }) => void {
   return (shader) => {
     shader.uniforms.uPeople = { value: tex };
+    if (maps) { shader.uniforms.uPeopleC = { value: maps.color }; shader.uniforms.uPeopleN = { value: maps.normal }; shader.uniforms.uA2C = A2C; }
     let v = shader.vertexShader.replace('#include <common>', `#include <common>
 attribute vec4 aSkin;
 attribute vec3 aInfo;
 attribute float aRow;
+attribute vec2 aUv;
+varying vec2 vPUv;
 ${morph ? 'attribute vec3 aM0;\nattribute vec3 aM1;\nattribute vec3 aM2;\nattribute vec3 aM3;\nattribute vec3 aM4;' : ''}
 uniform highp sampler2D uPeople;
 varying float vCls;
@@ -402,7 +426,7 @@ void pcFetch() {
   pcPal = texelFetch(uPeople, ivec2(${PAL0} + int(aSkin.w + 0.5), r), 0);
 }`);
     if (lit) {
-      v = v.replace('#include <color_vertex>', 'pcFetch();\n#include <color_vertex>\nvColor.rgb *= mix(pcPal.rgb, vec3(1.0), aInfo.y);\nvCls = aInfo.x;\nvPart = aSkin.w;\nvBind = position;')
+      v = v.replace('#include <color_vertex>', 'pcFetch();\n#include <color_vertex>\nvColor.rgb *= mix(pcPal.rgb, vec3(1.0), aInfo.y);\nvCls = aInfo.x;\nvPart = aSkin.w;\nvBind = position;\nvPUv = aUv;')
         .replace('#include <beginnormal_vertex>', '#include <beginnormal_vertex>\nobjectNormal = vec3(dot(pcM0.xyz, objectNormal), dot(pcM1.xyz, objectNormal), dot(pcM2.xyz, objectNormal));');
     }
     const shape = morph ? `vec3 pcQ = position;
@@ -426,7 +450,29 @@ vec4 pcP = vec4(pcQ, 1.0);` : 'vec4 pcP = vec4(position, 1.0);';
       // The street lamp: sodium-warm, falling off with distance, wrapped a little round the body the way a big
       // diffuse lamp head lights a person (no shadow: it is one lamp, close, and above).
       shader.fragmentShader = shader.fragmentShader
-        .replace('#include <common>', '#include <common>\nuniform float uFill;\nvarying vec3 vLampV;\nvarying float vLampI;')
+        .replace('#include <common>', `#include <common>\nuniform float uFill;\nvarying vec3 vLampV;\nvarying float vLampI;\nvarying float vCls;\nvarying float vPart;\nvarying vec3 vBind;\nvarying vec2 vPUv;
+${maps ? `uniform sampler2D uPeopleC;\nuniform sampler2D uPeopleN;\nuniform float uA2C;\n${PERTURB_GLSL}` : ''}`)
+        // The colour map (unit U6) multiplies the part's colour. On hair, brows and lashes its alpha is coverage, tested
+        // and sharpened to the pixel so a lock's edge stays crisp instead of going to mush with distance; on a head,
+        // alpha 0 means the texel is the colour itself (the eye painted on the far heads, whose skin runs over it).
+        .replace('#include <color_fragment>', maps ? `#include <color_fragment>
+{
+  vec4 pcTx = texture2D(uPeopleC, vPUv);
+  if (int(vCls + 0.5) == 4) {
+    // Mips average the gaps between hairs into grey: lift coverage with the mip level so a lock, a brow or a beard's
+    // edge does not thin away with distance.
+    vec2 pcTs = vPUv * 1024.0;
+    float pcLod = max(0.0, 0.5 * log2(max(dot(dFdx(pcTs), dFdx(pcTs)), dot(dFdy(pcTs), dFdy(pcTs)))));
+    float pcA = pcTx.a * (1.0 + 0.22 * pcLod);
+    if (uA2C > 0.5) {
+      // Multisampled target: alpha to coverage, sharpened to about a pixel, so edges are smooth and never dissolve.
+      pcA = clamp((pcA - 0.5) / max(fwidth(pcA), 1e-4) + 0.5, 0.0, 1.0);
+      if (pcA < 0.01) discard;
+      diffuseColor.a = pcA;
+    } else if (pcA < 0.5) discard;
+    diffuseColor.rgb *= pcTx.rgb;
+  } else diffuseColor.rgb = mix(pcTx.rgb, diffuseColor.rgb * pcTx.rgb, pcTx.a);
+}` : '#include <color_fragment>')
         .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
 reflectedLight.indirectDiffuse += diffuseColor.rgb * uFill * vec3(0.74, 0.82, 1.0);
 if (vLampI > 0.001) {
@@ -440,7 +486,7 @@ if (vLampI > 0.001) {
     // Skin, cloth, leather, rubber, hair, metal, eye, plastic: each its own roughness; cloth gets a
     // soft sheen at grazing angles and skin a warmer shadow side, which is as much subsurface as this can afford.
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', `#include <common>\nvarying float vCls;\nvarying float vPart;\nvarying vec3 vBind;\n${PHOTO ? PHOTO_GLSL : ''}`)
+      .replace('#include <common>', `#include <common>\n${PHOTO ? PHOTO_GLSL : ''}`)
       // Up close cloth has a weave and skin is not one flat colour. Both fade out before they can shimmer.
       .replace('#include <color_fragment>', `#include <color_fragment>
 int pcC = int(vCls + 0.5);
@@ -499,6 +545,7 @@ if (pcC == 1) {
 if (pcC == 1) diffuseColor.rgb *= 1.0 + 0.07 * pcNear * pcW.x * pcW.y + 0.035 * sin(vBind.y * 31.0 + 2.0 * sin(vBind.x * 17.0 + vBind.z * 13.0));`}
 if (pcC == 0) diffuseColor.rgb *= vec3(1.0, 0.985, 0.975) + vec3(0.03, 0.045, 0.045) * sin(vBind.y * 23.0 + 3.0 * sin(vBind.x * 41.0 + vBind.z * 29.0));`)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+${maps ? '{ vec3 pcMn = vec3(texture2D(uPeopleN, vPUv).rg * 2.0 - 1.0, 0.0); pcMn.y = -pcMn.y; pcMn.z = sqrt(max(0.0, 1.0 - dot(pcMn.xy, pcMn.xy))); normal = pcPerturb(-vViewPosition, normal, pcMn, vPUv); }' : ''}
 ${PHOTO ? 'if (pcBH != 0.0) normal = pcBump(-vViewPosition, normal, pcBH);' : 'if (pcC == 1) normal = normalize(normal + 0.10 * pcNear * vec3(pcW.x, pcW.y, 0.0));'}
 // Pores: a fine, uneven grain on skin, gone before it can shimmer.
 if (pcC == 0) normal = normalize(normal + 0.045 * pcNear * vec3(sin(vBind.x * 1900.0 + vBind.y * 1300.0) * sin(vBind.z * 1700.0 - vBind.x * 900.0), sin(vBind.y * 2100.0 + vBind.z * 1500.0) * sin(vBind.x * 1600.0), 0.0));`)
@@ -1374,27 +1421,31 @@ export class People implements PeopleApi {
 
     // `?people=0` keeps the box people, for comparing the two.
     if (new URLSearchParams(location.search).get('people') !== '0') {
-      assets.hold(loadPeople().then((a) => { if (a) this.adopt(a); }), 'people');
+      // `?pmaps=0`: the bodies without their maps (unit U6's A/B switch).
+      const maps = new URLSearchParams(location.search).get('pmaps') === '0' ? Promise.resolve(null) : loadPeopleMaps();
+      assets.hold(Promise.all([loadPeople(), maps]).then(([a, m]) => { if (a) this.adopt(a, m); }), 'people');
     }
   }
 
-  private adopt(assets: PersonAsset[]): void {
+  private adopt(assets: PersonAsset[], maps: PeopleMaps | null): void {
     const low = this.game.quality.name === 'low';
     // The phone preset lights them per vertex; the rest get the city's own physically based shading.
     const make = (morph: boolean): THREE.Material => {
       const m = low
         ? new THREE.MeshLambertMaterial({ vertexColors: true })
         : new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.82, metalness: 0 });
-      m.onBeforeCompile = skinned(this.tex, true, morph, !low);
+      m.onBeforeCompile = skinned(this.tex, true, morph, !low, maps);
+      // Hair, brows, lashes and beards: coverage from their alpha when the target is multisampled (uA2C says so).
+      m.alphaToCoverage = !low && !!maps;
       // Both closures print the same source, which is all three compares by default.
-      m.customProgramCacheKey = () => `people${morph ? 1 : 0}${low ? 0 : 1}`;
+      m.customProgramCacheKey = () => `people${morph ? 1 : 0}${low ? 0 : 1}${maps ? 1 : 0}`;
       return m;
     };
     const mats = [make(false), make(true)];
     const depth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
     depth.onBeforeCompile = skinned(this.tex, false, false, false);
     depth.customProgramCacheKey = () => 'people-depth';
-    const names = ['position', 'normal', 'color', 'aSkin', 'aInfo'];
+    const names = ['position', 'normal', 'color', 'aSkin', 'aInfo', 'aUv'];
     for (const a of assets) {
       for (let lod = 0; lod < NLOD; lod++) {
         const src = a.lods[Math.min(lod, a.lods.length - 1)], g = new THREE.InstancedBufferGeometry();
@@ -1508,6 +1559,7 @@ export class People implements PeopleApi {
 
     // Night fill was 1.0 x albedo, flat: brighter than the street round them, so pale clothes bloomed (unit 9).
     FILL.value = PEOPLE_FILL * g.sky.night;
+    A2C.value = PEOPLE_A2C && ((g.post as unknown as { sceneRT?: THREE.WebGLRenderTarget } | null)?.sceneRT?.samples ?? 0) > 0 ? 1 : 0;
     LAMP_NIGHT = g.sky.night;
     OUT_M = this.mesh.instanceMatrix.array as Float32Array;
     OUT_C = this.tint.array as Float32Array;
@@ -1746,7 +1798,9 @@ export class People implements PeopleApi {
         case 'hair_curls': hex = L.hair; on = shown === 'curls'; break;
         case 'hair_afro': hex = L.hair; on = shown === 'afro'; break;
         case 'hair_bald': hex = L.hair; on = shown === 'bald'; break;
-        case 'beard': hex = L.hair; on = L.beard === true; break;
+        // The head hair's colour, a shade darker: a beard faces the light on the front of the face, and read brighter
+        // than the hair it belongs to (unit U6).
+        case 'beard': hex = L.hair; k = 0.8; on = L.beard === true; break;
         case 'stubble': hex = L.hair; on = L.beard === 'stubble'; break;
         case 'cap': hex = L.hat ?? 0; on = hat && hk === 'cap'; break;
         case 'peak_f': hex = L.hat ?? 0; on = hat && hk === 'cap' && !L.capBack; break;
@@ -1761,8 +1815,8 @@ export class People implements PeopleApi {
       COLOR.setHex(hex);
       pal[i * 4] = COLOR.r * k; pal[i * 4 + 1] = COLOR.g * k; pal[i * 4 + 2] = COLOR.b * k;
       if (p === 'stubble') {
-        // Stubble is skin with the hair's colour coming through it.
-        pal[i * 4] = lerp(pal[0], pal[i * 4], 0.45); pal[i * 4 + 1] = lerp(pal[1], pal[i * 4 + 1], 0.45); pal[i * 4 + 2] = lerp(pal[2], pal[i * 4 + 2], 0.45);
+        // Stubble is skin with the hair's colour coming through it: a shadow on the jaw, not a patch (0.45 before unit U6).
+        pal[i * 4] = lerp(pal[0], pal[i * 4], 0.3); pal[i * 4 + 1] = lerp(pal[1], pal[i * 4 + 1], 0.3); pal[i * 4 + 2] = lerp(pal[2], pal[i * 4 + 2], 0.3);
       }
       pal[i * 4 + 3] = on ? 1 : 0;
     }

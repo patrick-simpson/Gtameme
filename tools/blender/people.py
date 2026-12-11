@@ -1,9 +1,11 @@
 # Port Calamity's people, modelled in Blender by script and exported as .glb.
 #
-#   blender --background --factory-startup --python tools/blender/people.py -- [f] [m] [--no-render] [--no-export] [--sheets a,b]
+#   blender --factory-startup --python tools/blender/people.py --python-expr "import os; os._exit(0)" -- [f] [m] [--no-render] [--no-export] [--sheets a,b]
+#   (window visible, never -b; about 25 s for both bodies without the sheets, the bakes run on the GPU)
 #
-# Writes public/models/person_<f|m>.glb, the shared texture atlases public/models/people_*.webp
-# and preview sheets shots/blender/person_<f|m>_<sheet>.jpg.
+# Writes public/models/person_<f|m>.glb, the two maps both bodies share, public/models/people_c.webp (colour +
+# coverage) and people_n.webp (normals baked onto the heads) -- see "The maps" -- and preview sheets
+# shots/blender/person_<f|m>_<sheet>.jpg.
 #
 # Everything is authored in the GAME's frame (x = the person's left, y = up,
 # z = forward, feet at y 0) and passed through B() into Blender's Z-up frame;
@@ -26,7 +28,8 @@
 #   COLOR_0's alpha is the surface class / 16: skin, cloth, leather,
 #     rubber, hair, metal, eye, plastic; +8 when the vertex keeps its own colour
 #     instead of taking the part's (buttons, soles, zips).
-#   TEXCOORD_0 addresses the shared atlases (people_n.webp, people_m.webp).
+#   TEXCOORD_0 addresses the shared maps (people_c.webp, people_n.webp; regions in ATLAS_PX). Parts without a
+#     picture of their own all sit on one texel of a plain block (NEUTRAL).
 #   Morph targets m0..m4 on LOD0 are shared slots. What a slot means depends on
 #     where the vertex is: on the head jaw, nose, brow, age, blink; on the eyes
 #     -, -, brow, look x, look y; on a hand fist, wheel grip, weapon grip.
@@ -82,7 +85,7 @@ BODY = {
                (1.375, 0.180, 0.104, 0.102, -0.004), (1.412, 0.184, 0.090, 0.094, -0.006), (1.436, 0.160, 0.078, 0.086, -0.008), (1.453, 0.112, 0.068, 0.078, -0.009), (1.467, 0.068, 0.062, 0.068, -0.010)]),
     'f': dict(
         sh=0.160, sh_y=1.372, arm=0.92, leg=0.98, neck=0.052, head=0.965, hand=0.9, foot=0.92,
-        face=dict(jaw=-0.45, nose=-0.4, brow=-0.6, lip=0.7),
+        face=dict(jaw=-0.7, nose=-0.6, brow=-0.8, lip=1.0),
         pants=[(0.80, 0.100, 0.080, 0.090, -0.005), (0.84, 0.160, 0.097, 0.108, -0.008), (0.90, 0.175, 0.101, 0.118, -0.010),
                (0.96, 0.158, 0.097, 0.100, -0.007), (1.01, 0.134, 0.090, 0.086, -0.004)],
         shirt=[(0.885, 0.183, 0.110, 0.125, -0.010), (0.94, 0.170, 0.106, 0.110, -0.007), (1.05, 0.128, 0.094, 0.086, -0.003),
@@ -145,19 +148,26 @@ def rgb(t):
 # that names no rectangle lands on the neutral texel at the origin.
 
 ATLAS_N = 1024
-ATLAS_LIST = [('head', 400, 400)]
-ATLAS = {}
+# Texels, Blender's way up (row 0 at the bottom). Both bodies share the one pair of maps (people_c.webp colour,
+# people_n.webp normals): a head of each kind at each detail, and the hair, brow, lash and iris pictures everyone
+# shares. Everything else points at the middle of a 64-texel block of plain texture (white, opaque, flat), and a
+# part whose UVs do not move never leaves mip level 0, so it reads exactly that.
+NEUTRAL = (32 / ATLAS_N, 32 / ATLAS_N)
+ATLAS_PX = {'head0_m': (72, 8, 448, 448), 'head0_f': (528, 8, 448, 448),
+            'head1_m': (8, 464, 224, 224), 'head1_f': (240, 464, 224, 224),
+            'hair': (472, 464, 512, 256), 'hairend': (8, 728, 256, 128),
+            'brow': (272, 728, 128, 64), 'lash': (408, 728, 128, 32), 'iris': (544, 728, 128, 128),
+            'beard': (680, 728, 256, 128), 'hairline': (8, 864, 512, 64)}
+ATLAS = {k: (x / ATLAS_N, y / ATLAS_N, w / ATLAS_N, h / ATLAS_N) for k, (x, y, w, h) in ATLAS_PX.items()}
+# The head's UVs: u round the skull (the face gets 60% of the width), v up it, the same for every level of detail.
+HV0, HV1 = 1.52, 1.79
 
 
-def pack():
-    x = y = 8; row = 0
-    for name, w, h in ATLAS_LIST:
-        if x + w > ATLAS_N: x = 8; y += row + 4; row = 0
-        ATLAS[name] = (x / ATLAS_N, y / ATLAS_N, w / ATLAS_N, h / ATLAS_N); x += w + 4; row = max(row, h)
-    assert y + row <= ATLAS_N, 'atlas full'
-
-
-pack()
+def head_uv(a, y):
+    s = (a - pi / 2 + pi) % (2 * pi) - pi
+    t = s / pi
+    w = t * 0.6 / 0.42 if abs(t) <= 0.42 else copysign(0.6 + (abs(t) - 0.42) * 0.4 / 0.58, t)
+    return (0.5 + 0.5 * w, clamp((y - HV0) / (HV1 - HV0)))
 
 
 # ── The loft ─────────────────────────────────────────────────────────────────
@@ -202,28 +212,48 @@ def near_segs(n):
 
 
 class Model:
-    def __init__(s, lod):
-        s.lod = lod; s.V = []; s.W = []; s.T = []; s.C = []; s.F = []; s.FM = []; s.FUV = []
+    def __init__(s, lod, kind='m'):
+        s.lod = lod; s.kind = kind; s.V = []; s.W = []; s.T = []; s.C = []; s.F = []; s.FM = []; s.FUV = []
 
-    def grid(s, rows, mat, closed=True, cls=None, uv=None, us=None, vs=None, keep=None, orient=None, min_lod=2):
-        """Rows of (position, weights, tint); a row of one is a pole. `keep(j, k)` drops the face after row j, column k."""
+    def grid(s, rows, mat, closed=True, cls=None, uv=None, us=None, vs=None, keep=None, orient=None, min_lod=2, wrap_u=True):
+        """Rows of (position, weights, tint[, uv]); a row of one is a pole. `keep(j, k)` drops the face after row j, column k.
+        A fourth item is that vertex's place in the region `uv` names (0..1 each way); without it the region is
+        addressed by row and column. `wrap_u`: the seam of a closed grid closes at u = 1, not back at 0."""
         if s.lod > min_lod: return
         c = CLS[mat] if cls is None else cls
-        base = len(s.V); idx = []
+        base = len(s.V); idx = []; luv = {}
         for r in rows:
             ids = []
-            for p, w, t in r:
+            for e in r:
+                p, w, t = e[0], e[1], e[2]
+                if len(e) > 3: luv[len(s.V)] = e[3]
                 ids.append(len(s.V)); s.V.append(p); s.W.append(dict(w)); s.T.append(rgb(t)); s.C.append(c(p) if callable(c) else c)
             idx.append(ids)
         n = max(len(r) for r in rows); nu = n if closed else n - 1
         us = us or [k / nu for k in range(nu + 1)]; vs = vs or [j / (len(rows) - 1) for j in range(len(rows))]
-        X, Y, Wd, Ht = ATLAS.get(uv, (0.002, 0.002, 0.0, 0.0))
+        X, Y, Wd, Ht = ATLAS.get(uv, (NEUTRAL[0], NEUTRAL[1], 0.0, 0.0))
+        if Wd:
+            # 0 and 1 land on the outer texels' centres, never on the region's edge (where filtering reads the neighbour).
+            e = 0.5 / ATLAS_N; X += e; Y += e; Wd -= 2 * e; Ht -= 2 * e
+        def L(i, wrap=False):
+            u, v = luv[i]
+            return (u + (1.0 if wrap else 0.0), v)
         faces = []
         for j in range(len(rows) - 1):
             r0, r1 = idx[j], idx[j + 1]
             for k in range(nu):
                 k2 = (k + 1) % n if closed else k + 1
                 if (keep and not keep(j, k)) or (len(r0) == 1 and len(r1) == 1): continue
+                if luv:
+                    wr = closed and wrap_u and k2 == 0
+                    if len(r0) == 1:
+                        a, b = L(r1[k]), L(r1[k2], wr); f = (r0[0], r1[k2], r1[k]); t = (((a[0] + b[0]) / 2, L(r0[0])[1]), b, a)
+                    elif len(r1) == 1:
+                        a, b = L(r0[k]), L(r0[k2], wr); f = (r0[k], r0[k2], r1[0]); t = (a, b, ((a[0] + b[0]) / 2, L(r1[0])[1]))
+                    else:
+                        f = (r0[k], r0[k2], r1[k2], r1[k]); t = (L(r0[k]), L(r0[k2], wr), L(r1[k2], wr), L(r1[k]))
+                    faces.append((f, tuple((X + a * Wd, Y + b * Ht) for a, b in t)))
+                    continue
                 um = (us[k] + us[k + 1]) / 2
                 if len(r0) == 1: f = (r0[0], r1[k2], r1[k]); t = ((um, vs[j]), (us[k + 1], vs[j + 1]), (us[k], vs[j + 1]))
                 elif len(r1) == 1: f = (r0[k], r0[k2], r1[0]); t = ((us[k], vs[j]), (us[k + 1], vs[j]), (um, vs[j + 1]))
@@ -238,9 +268,14 @@ class Model:
         for f, t in faces:
             s.F.append(f if vol >= 0 else f[::-1]); s.FUV.append(t if vol >= 0 else t[::-1]); s.FM.append(MI[mat])
 
-    def tube(s, secs, segs, mat, w=None, keep=None, disp=None, tint=1.0, lod_segs=None, min_lod=2, cls=None, uv=None, seam=-pi / 2, orient=None):
-        """Loft the rings in order. A ring with rx 0 is a pole. `keep(y, a)` drops faces; `disp(a, sec)` pushes a vertex along its radius."""
+    def tube(s, secs, segs, mat, w=None, keep=None, disp=None, tint=1.0, lod_segs=None, min_lod=2, cls=None, uv=None, seam=-pi / 2, orient=None, uvf=None):
+        """Loft the rings in order. A ring with rx 0 is a pole. `keep(y, a)` drops faces; `disp(a, sec)` pushes a vertex along its radius.
+        `uvf(f, sec)` places a vertex in region `uv`: f runs 0..1 round the ring from the seam, sec['sv'] 0..1 along the loft."""
         if s.lod > min_lod: return
+        if uvf:
+            L = [0.0]
+            for a, b in zip(secs, secs[1:]): L.append(L[-1] + (b['c'] - a['c']).length)
+            secs = [dict(x, sv=l / (L[-1] or 1.0)) for x, l in zip(secs, L)]
         if s.lod == 0:
             segs = near_segs(segs)
         else:
@@ -262,7 +297,8 @@ class Model:
                     px *= 1 + d / r; pz *= 1 + d / r
                 p = sec['c'] + sec['u'] * px + sec['v'] * pz
                 tt = sec.get('t', tint)
-                row.append((p, ww(a, p) if callable(ww) else ww, tt(p) if callable(tt) else tt))
+                row.append((p, ww(a, p) if callable(ww) else ww, tt(p) if callable(tt) else tt) +
+                           ((uvf(0.5 if sec['rx'] == 0 else k / segs, sec),) if uvf else ()))
             rows.append(row)
         kp = None
         if keep:
@@ -321,7 +357,7 @@ def feat(F, ax, y, lod):
     d = (0.0030 + 0.0022 * brow) * G2(y, 1.681, 0.008) * (0.45 + 0.55 * smooth((ax - 0.006) / 0.012)) * (1 - smooth((ax - 0.050) / 0.02))
     sock = G2(y, 1.657, 0.011) * G2(ax, 0.032, 0.018)
     d -= (0.0050 + 0.0020 * brow + 0.0012 * age) * sock
-    d += 0.0032 * G2(y, 1.630, 0.016) * G2(ax, 0.050, 0.020)                     # cheekbones
+    d += 0.0046 * G2(y, 1.628, 0.015) * G2(ax, 0.050, 0.018)                     # cheekbones
     d -= 0.0028 * age * G2(y, 1.600, 0.016) * G2(ax, 0.047, 0.016)               # and the hollow under them
     d += 0.0030 * age * G2(y, 1.561, 0.012) * G2(ax, 0.040, 0.012)               # jowls
     d -= 0.0015 * G2(y, 1.695, 0.02) * smooth((ax - 0.060) / 0.012)              # temples
@@ -332,24 +368,20 @@ def feat(F, ax, y, lod):
         else: h = lerp(0.0245, 0.0032, smooth((1.6135 - y) / 0.008))
         w = lerp(0.0100, 0.0058, clamp((y - 1.612) / 0.05)) * (1 + 0.25 * nose)
         d += h * ns * (0.8 * exp(-((ax / w) ** 2) * 1.1) + 0.2 * exp(-((ax / (2.4 * w)) ** 2)))
-        d += 0.0062 * ns * G2(y, 1.6105, 0.0055) * G2(ax, 0.0128 * (1 + 0.25 * nose), 0.0046)   # the wings
+        d += 0.0074 * ns * G2(y, 1.6105, 0.0055) * G2(ax, 0.0130 * (1 + 0.25 * nose), 0.0048)   # the wings
         nos = G2(y, 1.6062, 0.0022) * G2(ax, 0.0068, 0.0030)
         d -= 0.0045 * nos
-        for i in range(3): t[i] *= (1 - 0.8 * nos) * (1 - 0.22 * G2(y, 1.6055, 0.003) * G2(ax, 0.0, 0.014))
+        # (The nostrils', lips' and eyes' colours are painted in the head's texture now: see paint_head.)
     d += 0.0022 * G2(y, 1.588, 0.017) * G2(ax, 0.0, 0.027)                       # the teeth behind the mouth
     mw = 0.0245
     ends = 1 - smooth((ax - (mw - 0.007)) / 0.007)
     up = G2(y, 1.5884, 0.0030) * ends * (1 - 0.22 * G2(ax, 0.0, 0.004))
     lo = G2(y, 1.5782, 0.0036) * (1 - smooth((ax - 0.011) / 0.010))
     line = G2(y, 1.5836 + 0.0012 * F['smile'] * smooth(ax / mw), 0.0014) * (1 - smooth((ax - mw) / 0.004))
-    d += (0.0024 + 0.0010 * lipf - 0.0009 * age) * up + (0.0030 + 0.0012 * lipf - 0.0009 * age) * lo - 0.0034 * line
+    d += (0.0034 + 0.0012 * lipf - 0.0009 * age) * up + (0.0041 + 0.0014 * lipf - 0.0009 * age) * lo - 0.0040 * line
     d -= 0.0011 * G2(ax, 0.0, 0.0028) * smooth((y - 1.5915) / 0.003) * (1 - smooth((y - 1.603) / 0.003))   # philtrum
     d -= 0.0022 * G2(y, 1.5665, 0.005) * G2(ax, 0.0, 0.016)
     d += (0.0050 + 0.0020 * jaw) * G2(y, 1.549, 0.009) * G2(ax, 0.0, 0.016 + 0.004 * jaw)                 # chin
-    lip = clamp(1.25 * max(up * (1.0 if y > 1.5836 else 0.0) + G2(y, 1.586, 0.002) * ends * 0.8, lo * (1.0 if y < 1.5836 else 0.0) + G2(y, 1.5815, 0.002) * ends * 0.6))
-    lc = (0.86, 0.62, 0.62)
-    for i in range(3): t[i] *= lerp(1.0, lc[i], lip) * (1 - 0.45 * line)
-    if lod: t = [c * (1 - 0.5 * G2(y, EY, 0.008) * G2(ax, EX, 0.012)) for c in t]
     return d, t
 
 
@@ -414,33 +446,36 @@ def build_head(M, F, lod):
     nc = 14 if lod == 1 else 8
     cols = head_cols() if lod == 0 else [(-pi / 2 + 2 * pi * k / nc, None) for k in range(nc)]
     rws = FACE_ROWS if lod == 0 else COARSE_ROWS if lod == 1 else COARSE2_ROWS
-    rows = [[(Vector((0, 1.528, HEAD[0][4] - 0.004)), HW, 1.0)]]
+    rows = [[(Vector((0, 1.528, HEAD[0][4] - 0.004)), HW, 1.0, (0.5, head_uv(0, 1.528)[1]))]]
     for y, tag in rws:
         row = []; y = cr(y)
         for a, t in cols:
-            p, tn = face_point(F, a, y, t, tag, lod); row.append((p, HW, tn))
+            p, tn = face_point(F, a, y, t, tag, lod); row.append((p, HW, tn, head_uv(a, p.y)))
         rows.append(row)
-    rows.append([(Vector((0, cr(1.758), HEAD[-1][4])), HW, 1.0)])
+    rows.append([(Vector((0, cr(1.758), HEAD[-1][4])), HW, 1.0, (0.5, 1.0))])
     tags = [None] + [t for _, t in rws]
     inside = [t is not None and abs(t) <= 1.0001 for _, t in cols]
     n = len(cols)
     def keep(j, k):
         return not (tags[j] in ('lo', 'mid') and inside[k] and inside[(k + 1) % n])
-    M.grid(rows, 'head', keep=keep if lod == 0 else None, uv='head')
+    # Each level has its own picture of the same layout: the normals are baked against that level's own surface.
+    M.grid(rows, 'head', keep=keep if lod == 0 else None, uv=f'head{min(lod, 1)}_{M.kind}')
     for s in (1, -1):
         if lod == 2: break
         build_ear(M, s, lod)
         if lod == 0: build_eye(M, F, s)
-        # Eyebrow: a strip lying on the brow ridge, thick at the nose and thinning outward.
-        nb = 7 if lod == 0 else 3; rows = []
+        # Eyebrow: a card lying on the brow ridge, thick at the nose and thinning outward; its texture is hairs, its edge soft.
+        nb = 9 if lod == 0 else 3; rows = []
         for j in range(3):
             row = []
             for i in range(nb):
-                q = i / (nb - 1); x = 0.0085 + 0.046 * q
+                q = i / (nb - 1); x = 0.0075 + 0.048 * q
                 yc = 1.6735 + 0.0048 * sin(pi * q ** 0.75) * (1 - 0.3 * q) - 0.0012 * F['brow'] - 0.001 * F['age']
-                row.append((face_xy(F, s * x, yc - 0.001 + (j - 1) * (0.0048 - 0.0030 * q), 0.0013, lod), HW, 1.0 if j == 1 else 0.8))
+                hw = (0.0062 - 0.0036 * q) * (1.0 if j != 1 else 0.0)
+                row.append((face_xy(F, s * x, yc - 0.001 + (j - 1) * hw, 0.0011 + (0.0007 if j == 1 else 0.0), lod), HW, 1.0, (q, j / 2)))
             rows.append(row)
-        M.grid(rows, 'brow', closed=False, orient=Vector((0, 1.65, 0)))
+        M.grid(rows, 'brow', closed=False, orient=Vector((0, 1.65, 0)), uv='brow', wrap_u=False)
+        if lod == 0: build_lashes(M, F, s)
 
 
 def build_ear(M, s, lod):
@@ -474,7 +509,28 @@ def build_eye(M, F, s):
     # The iris rides just proud of the white and turns with the look. Its tint paints the pupil and the dark rim.
     rot = Matrix.Rotation(F['lookx'] * 0.35, 3, 'Y') @ Matrix.Rotation(-F['looky'] * 0.30, 3, 'X')
     R = ER + 0.00035
-    M.grid([[(sph(0, 0, R, rot), HW, 0.0)]] + [ring(p, t, R, rot) for p, t in ((6.3, 0.0), (7.6, 0.8), (15.0, 1.0), (20.5, 0.5), (22.0, 0.3))], 'iris', min_lod=0)
+    # Its picture (pupil, fibres, the dark ring at its rim) is projected straight on, so the rings carry no tint of their own.
+    def iring(p):
+        r = sin(radians(p)) / sin(radians(22.0))
+        return [(sph(radians(p), 2 * pi * k / 16, R, rot), HW, 1.0, (0.5 + 0.5 * r * cos(2 * pi * k / 16), 0.5 + 0.5 * r * sin(2 * pi * k / 16))) for k in range(16)]
+    M.grid([[(sph(0, 0, R, rot), HW, 1.0, (0.5, 0.5))]] + [iring(p) for p in (3.0, 6.3, 7.6, 11.0, 15.0, 20.5, 22.0)], 'iris', min_lod=0, uv='iris', wrap_u=False)
+
+
+def build_lashes(M, F, s):
+    """Upper lashes: a card along the lid's edge, curling out and up, its texture a row of lashes. Built from F like
+    the lid, so the blink slot carries it down with the lid."""
+    HW = {'head': 1.0}; E = eye_c(F, s); n = 9; rows = [[], []]
+    for i in range(n):
+        t = -1.0 + 2.0 * i / (n - 1)
+        x = EX + t * EA * 1.02
+        p, _ = face_point(F, ang_of_x(x, EY), EY, max(-0.985, min(0.985, t)), 'up', 0)
+        p = Vector((s * abs(p.x), p.y, p.z))
+        out = (p - E); out.x = 0.0; out = out.normalized()
+        o = (1 - t * t) ** 0.5
+        L = 0.0035 + 0.0030 * o
+        rows[0].append((p - out * 0.0004, HW, 0.4, (i / (n - 1), 0.0)))
+        rows[1].append((p + out * L * 0.55 + Vector((0, 0.45 * L, 0.55 * L)), HW, 0.4, (i / (n - 1), 1.0)))
+    M.grid(rows, 'brow', closed=False, orient=E + Vector((0, 0.03, -0.01)), uv='lash', min_lod=0, wrap_u=False)
 
 
 # ── A person ─────────────────────────────────────────────────────────────────
@@ -509,6 +565,12 @@ def at(rows, y):
 ARM = [(-0.033, 0.022, 0.022), (-0.018, 0.037, 0.039), (0.010, 0.046, 0.049), (0.06, 0.047, 0.050), (0.12, 0.046, 0.049), (0.20, 0.045, 0.048),
        (0.245, 0.042, 0.044), (0.265, 0.041, 0.043), (0.28, 0.041, 0.043), (0.295, 0.042, 0.043), (0.315, 0.043, 0.045), (0.36, 0.043, 0.047),
        (0.44, 0.035, 0.039), (0.50, 0.027, 0.033), (0.53, 0.023, 0.031)]
+# The bare arm as anatomy, not a tube (d, half width, front, back): the deltoid's cap, biceps in front and triceps behind,
+# the elbow's narrow waist with its point behind, the forearm's muscle swelling just below it, a flat wrist.
+ARM_BARE = [(0.06, 0.047, 0.047, 0.049), (0.10, 0.044, 0.046, 0.046), (0.15, 0.040, 0.049, 0.046), (0.20, 0.039, 0.048, 0.045),
+            (0.235, 0.038, 0.043, 0.043), (0.262, 0.036, 0.038, 0.041), (0.28, 0.037, 0.036, 0.044), (0.30, 0.041, 0.040, 0.042),
+            (0.325, 0.044, 0.044, 0.041), (0.36, 0.042, 0.043, 0.039), (0.40, 0.036, 0.037, 0.034), (0.44, 0.030, 0.032, 0.030),
+            (0.475, 0.024, 0.029, 0.028), (0.50, 0.021, 0.029, 0.028), (0.53, 0.020, 0.029, 0.028)]
 # A trouser leg, crotch to hem, and the bare leg inside it: y, half width, front, back, centre z.
 TROUSER = [(0.925, 0.055, 0.066, 0.070, 0.0), (0.88, 0.078, 0.090, 0.097, -0.004), (0.82, 0.084, 0.092, 0.096, -0.004), (0.70, 0.082, 0.089, 0.087, 0.0),
            (0.60, 0.074, 0.080, 0.075, 0.0), (0.545, 0.068, 0.073, 0.068, 0.0), (0.52, 0.066, 0.071, 0.066, 0.0), (0.50, 0.065, 0.071, 0.064, 0.0),
@@ -594,7 +656,7 @@ def build_hand(M, G, F, s, n, lod):
 
 
 def person(G, lod, F):
-    M = Model(lod)
+    M = Model(lod, G.get('kind', 'm'))
     hk = G['head']
     F = {k: v + G['face'].get(k, 0.0) for k, v in F.items()}
     HW = {'head': 1.0}
@@ -733,20 +795,34 @@ def person(G, lod, F):
             S(1.462, nk + 0.012, nk + 0.008, nk + 0.014, -0.014, w={'chest': 1.0})], 10, 'head', min_lod=1)
 
     # ── Hair ── A shell over the skull whose edge dives under the skin at the hairline.
-    def shell(mat, off, line, top=1.0, hang=None, lo=1.56, rise=1.0, bump=None, until=None, tint=streak, segs=20, min_lod=2):
+    def shell(mat, off, line, top=1.0, hang=None, lo=1.56, rise=1.0, bump=None, until=None, tint=streak, segs=20, min_lod=2, fuzz=0.0, layer=False):
+        """`fuzz` (near level only): a second, looser shell this far outside the first, a little lower at the hairline,
+        whose texture is locks of hair with gaps between them (alpha-tested): the outline breaks up into strands
+        and the hairline goes soft instead of ending in a cut edge. `layer` marks that second shell."""
+        if fuzz and lod == 0:
+            # Its edge starts a little above the hairline and tucks under the solid shell, so no step shows on the forehead.
+            shell(mat, off + fuzz, lambda a: line(a) + 0.010, top, hang, lo, rise, bump, until, tint, max(14, segs * 4 // 5), 0, layer=True)
+        crown0 = HEAD[-1][0]
+        # The fuzz layer's picture is locks of hair; the shell's own is solid hair that thins into separate hairs over its
+        # last centimetre above the hairline, so the line is soft, not the staircase the faces cut. (Hats: no picture.)
+        uvf = (lambda f, sec: (f, clamp((sec['hy'] - lo) / (crown0 + 0.01 - lo)))) if layer else \
+              (lambda f, sec: (f, clamp((sec['hy'] - line(-pi / 2 + 2 * pi * f)) / 0.006)) if sec['hy'] < 5 else (f, 1.0)) if mat.startswith('hair') else None
         ramp = max(0.022, off * 1.1)
         if lod == 0 and mat != 'cap': segs = segs * 3 // 2 // 2 * 2
         n_eff = near_segs(segs) if lod == 0 else max(10, segs * 3 // 4) if lod == 1 else 6
         def has(yu, a):
             # Up close the faces are dropped well below the hairline (the shell is buried there by disp), so the edge you see is
             # where the shell crosses the skin, a smooth curve, not the outline of the grid.
-            return yu > line(a) - (0.016 if lod == 0 and mat != 'cap' else 0.004) and (until is None or yu < until(a))
+            return yu > line(a) - (-0.004 if layer else 0.016 if lod == 0 and mat != 'cap' else 0.004) and (until is None or yu < until(a))
         def d(a, sec):
             # A vertex on the rim (any face round it missing) sits just under the skin, so no shell ever shows its inside.
             da = pi / n_eff
             if not all(has((sec['hy'] + yn) / 2, a + sa * da) for yn in (sec['yp'], sec['yn']) for sa in (-1, 1)): return -0.003
             o = off * (bump(a, sec['hy']) if bump else 1.0) * sec['hz']
-            return o * clamp((sec['hy'] - line(a)) / ramp, -0.5 if off < 0.02 else -0.08, 1.0)
+            # Squared above the line: hair lies flat on the skin at the hairline and only then rises to its volume, so the
+            # thinning band at the line has skin right under it, not a lit gap.
+            q = clamp((sec['hy'] - line(a)) / ramp, -0.5 if off < 0.02 else -0.08, 1.0)
+            return o * (q * q if q > 0 else q)
         secs = []; crown = HEAD[-1][0]
         hs = [h for h in HEAD if h[0] >= lo]
         if lod == 0 and mat != 'cap':
@@ -766,28 +842,33 @@ def person(G, lod, F):
                 if min(s0['c'].y, s1['c'].y) - 1e-6 <= y <= max(s0['c'].y, s1['c'].y) + 1e-6:
                     return has((s0['hy'] + min(s1['hy'], crown + 0.01)) / 2, a)
             return True
-        M.tube(secs, segs, mat, HW, keep=keep, disp=d, lod_segs=10, tint=tint, min_lod=min_lod)
-    crop = lambda a: lerp(1.662, 1.738, smooth(sin(a) / 0.85)) if sin(a) > 0 else lerp(1.662, 1.598, smooth(-sin(a) / 0.8))
-    bob = lambda a: lerp(1.555, 1.735, smooth((sin(a) - 0.12) / 0.4))
+        M.tube(secs, segs, mat, HW, keep=keep, disp=d, lod_segs=10, tint=tint, min_lod=min_lod, uv=('hair' if layer else 'hairline') if uvf else None, uvf=uvf)
+    # No hairline is a straight line: it recedes at the temples, dips a little in the middle, and wanders.
+    nat = lambda a: (0.007 * (G2(a, pi / 2 - 0.42, 0.17) + G2(a, pi / 2 + 0.42, 0.17)) - 0.003 * G2(a, pi / 2, 0.12)
+                     + 0.0015 * sin(a * 23.0) + 0.001 * sin(a * 41.0 + 1.0)) * smooth(sin(a) / 0.5)
+    crop = lambda a: (lerp(1.662, 1.738, smooth(sin(a) / 0.85)) if sin(a) > 0 else lerp(1.662, 1.598, smooth(-sin(a) / 0.8))) + nat(a)
+    bob = lambda a: lerp(1.555, 1.735, smooth((sin(a) - 0.12) / 0.4)) + 0.4 * nat(a)
     clump = lambda a, y: 1.0 + 0.16 * sin(a * 13.0 + y * 55.0) * sin(a * 5.0 - y * 31.0)
-    for hm in ('hair_crop', 'hair_tail', 'hair_bun'): shell(hm, 0.013, crop, lo=1.59, bump=clump)
+    for hm in ('hair_crop', 'hair_tail', 'hair_bun'): shell(hm, 0.013, crop, lo=1.59, bump=clump, fuzz=0.0025)
     # Side part: more of it, swept across from the left of the crown and falling toward the right brow.
-    shell('hair_part', 0.022, lambda a: crop(a) - 0.014 * G2(a, 1.05, 0.5), lo=1.59, bump=lambda a, y: (0.75 + 0.55 * smooth((cos(a - 2.2) + 0.2) / 1.2)) * clump(a, y))
-    shell('hair_long', 0.020, bob, hang=1.64, bump=clump)
+    shell('hair_part', 0.022, lambda a: crop(a) - 0.014 * G2(a, 1.05, 0.5), lo=1.59, bump=lambda a, y: (0.75 + 0.55 * smooth((cos(a - 2.2) + 0.2) / 1.2)) * clump(a, y), fuzz=0.003)
+    shell('hair_long', 0.020, bob, hang=1.64, bump=clump, fuzz=0.003)
     # ...and the rest of it down the back to the shoulder blades.
     M.tube([S(1.60, 0.078, 0.020, 0.050, -0.052, w=HW), S(1.54, 0.088, 0.026, 0.050, -0.062, w=HW), S(1.47, 0.094, 0.030, 0.044, -0.082, w={'head': 0.5, 'chest': 0.5}),
             S(1.40, 0.090, 0.026, 0.036, -0.098, w={'chest': 1.0}), S(1.345, 0.070, 0.016, 0.022, -0.104, w={'chest': 1.0}), S(1.33, 0, 0, 0, -0.104, w={'chest': 1.0})],
-           10, 'hair_long', tint=streak, lod_segs=6)
-    shell('hair_curls', 0.030, lambda a: crop(a) - 0.008, lo=1.59, bump=lambda a, y: 1.0 + 0.32 * sin(a * 9.0) * sin(y * 150.0), segs=24)
-    shell('hair_afro', 0.062, lambda a: crop(a) - 0.004, lo=1.59, top=1.0, bump=lambda a, y: (1.0 + 0.10 * sin(a * 7.0 + y * 90.0)) * (0.55 + 0.45 * smooth((y - 1.60) / 0.07)), segs=24)
+           10, 'hair_long', tint=streak, lod_segs=6, uv='hairend', uvf=lambda f, sec: (f, sec['sv']))
+    shell('hair_curls', 0.030, lambda a: crop(a) - 0.008, lo=1.59, bump=lambda a, y: 1.0 + 0.32 * sin(a * 9.0) * sin(y * 150.0), segs=24, fuzz=0.005)
+    shell('hair_afro', 0.062, lambda a: crop(a) - 0.004, lo=1.59, top=1.0, bump=lambda a, y: (1.0 + 0.10 * sin(a * 7.0 + y * 90.0)) * (0.55 + 0.45 * smooth((y - 1.60) / 0.07)), segs=24, fuzz=0.006)
     # Balding: what is left round the sides and back.
-    shell('hair_bald', 0.008, crop, lo=1.59, until=lambda a: 1.712 if sin(a) < 0.25 else 1.60)
+    shell('hair_bald', 0.008, crop, lo=1.59, until=lambda a: 1.712 if sin(a) < 0.25 else 1.60, fuzz=0.002)
     # Pony tail and bun.
     M.tube([S(hy(1.745), 0, 0, 0, -0.085), S(hy(1.725), 0.024, None, None, -0.108), S(hy(1.66), 0.03, None, None, -0.128), S(hy(1.58), 0.026, None, None, -0.135),
-            S(hy(1.50), 0.017, None, None, -0.128), S(hy(1.45), 0, 0, 0, -0.122)], 8, 'hair_tail', HW, lod_segs=5, tint=streak)
+            S(hy(1.50), 0.017, None, None, -0.128), S(hy(1.45), 0, 0, 0, -0.122)], 8, 'hair_tail', HW, lod_segs=5, tint=streak,
+           uv='hairend', uvf=lambda f, sec: (f, sec['sv']))
     M.ball((0, hy(1.755), -0.088), (0.042, 0.04, 0.042), 'hair_bun', HW, 8, 5, min_lod=1)
     # ── Hats ── Cap: a taller shell over the hair, and a brim for each way round it can be worn.
-    shell('cap', 0.021, lambda a: 1.688, lo=1.65, rise=1.04, tint=1.0)
+    # Hats sit 4 mm further out than they did: the hair's fuzz layer (unit U6) must stay under them.
+    shell('cap', 0.025, lambda a: 1.688, lo=1.65, rise=1.04, tint=1.0)
     for mat, sg in (('peak_f', 1), ('peak_b', -1)):
         z0 = face_z(0, hy(1.70), hk) if sg > 0 else -(head_at(hy(1.70), hk)[3] - head_at(hy(1.70), hk)[4])
         zs = [(-0.03, 0.082, 0.0), (0.03, 0.076, -0.007), (0.075, 0.060, -0.017), (0.098, 0.034, -0.023)]
@@ -795,15 +876,15 @@ def person(G, lod, F):
         M.tube([Z(z0 - sg * 0.035, 0, 0, 0, hy(1.702))] + secs, 8, mat, HW, lod_segs=6)
     # Beanie: pulled down over the ears at the back, with its cuff turned up.
     bline = lambda a: lerp(1.640, 1.690, smooth((sin(a) + 0.2) / 1.0))
-    shell('beanie', 0.016, bline, lo=1.59, rise=1.03, tint=lambda p: 0.86 + 0.14 * sin(atan2(p.x, p.z) * 30.0) ** 2)
-    shell('beanie', 0.023, bline, lo=1.59, rise=1.0, until=lambda a: bline(a) + 0.040, tint=0.9, min_lod=1)
+    shell('beanie', 0.021, bline, lo=1.59, rise=1.03, tint=lambda p: 0.86 + 0.14 * sin(atan2(p.x, p.z) * 30.0) ** 2)
+    shell('beanie', 0.028, bline, lo=1.59, rise=1.0, until=lambda a: bline(a) + 0.040, tint=0.9, min_lod=1)
     # Brimmed hat: a crown and a brim all the way round.
-    shell('brimhat', 0.020, lambda a: 1.690, lo=1.65, rise=1.12, top=0.5, tint=1.0)
+    shell('brimhat', 0.024, lambda a: 1.690, lo=1.65, rise=1.12, top=0.5, tint=1.0)
     _, rx, zf, zb, cz = head_at(hy(1.695), hk)
-    M.tube([S(hy(1.700), rx + 0.016, zf + 0.016, zb + 0.016, cz), S(hy(1.692), rx + 0.078, zf + 0.085, zb + 0.075, cz), S(hy(1.687), rx + 0.078, zf + 0.085, zb + 0.075, cz, t=0.8),
+    M.tube([S(hy(1.700), rx + 0.020, zf + 0.020, zb + 0.020, cz), S(hy(1.692), rx + 0.078, zf + 0.085, zb + 0.075, cz), S(hy(1.687), rx + 0.078, zf + 0.085, zb + 0.075, cz, t=0.8),
             S(hy(1.692), rx + 0.010, zf + 0.010, zb + 0.010, cz, t=0.6)], 16, 'brimhat', HW, lod_segs=8)
     # A band round the crown, in its own colour.
-    M.tube([S(hy(1.702), rx + 0.0225, zf + 0.0225, zb + 0.0225, cz), S(hy(1.720), rx + 0.0222, zf + 0.0222, zb + 0.0222, cz)], 16, 'brimhat', HW, tint=(0.03, 0.025, 0.02), cls=CLOTH + FIXED, min_lod=0)
+    M.tube([S(hy(1.702), rx + 0.0265, zf + 0.0265, zb + 0.0265, cz), S(hy(1.720), rx + 0.0262, zf + 0.0262, zb + 0.0262, cz)], 16, 'brimhat', HW, tint=(0.03, 0.025, 0.02), cls=CLOTH + FIXED, min_lod=0)
 
     # ── Backpack ──
     M.tube([S(1.075, 0, 0, 0, -0.165), S(1.085, 0.095, 0.040, 0.045, -0.165, n=3.5), S(1.12, 0.125, 0.052, 0.062, -0.165, n=3.5), S(1.33, 0.120, 0.050, 0.060, -0.162, n=3.5),
@@ -847,7 +928,7 @@ def person(G, lod, F):
         sleeve('hoodie', 0.016, 0.510, rib=1.0, cuff=0.006, wr=0.005)
         sleeve('jacket', 0.017, 0.515, cuff=0.004, wr=0.005)
         sleeve('coverall', 0.012, 0.500, cuff=0.004, wr=0.005)
-        M.tube([A(d, r, rz) for d, r, rz in ARM if d >= 0.06], 10, 'arm')
+        M.tube([S(sy - d, r * k, zf * k, zb * k, -0.01, sx, w=aw(d)) for d, r, zf, zb in ARM_BARE], 12, 'arm')
         build_hand(M, G, F, s, n, lod)
 
         # Leg.
@@ -906,12 +987,16 @@ def build_face_extras(M, F, lod):
         return face_xy(F, max(-rx, min(rx, x)), y, off, lod)
     def region(x, y):
         """How much beard there is at a spot: 0 none, 1 full."""
+        # Every edge is a smooth ramp two to three of the grid's faces wide: the map turns the ramp into hairs thinning out,
+        # and a ramp one face wide (as it was) shows the grid as a staircase.
         ax = abs(x)
-        if ax < 0.021 and 1.576 < y < 1.5905: return 0.0                     # the mouth
-        if y > 1.5905 and ax < 0.027: return clamp((1.6035 - y) / 0.007) * clamp((0.027 - ax) / 0.008)   # moustache
-        side = smooth((ax - 0.016) / 0.016)
+        mouth = smooth((0.0235 - ax) / 0.004) * smooth((y - 1.5735) / 0.003) * smooth((1.5925 - y) / 0.003)
+        must = clamp((1.6035 - y) / 0.010) * smooth((0.029 - ax) / 0.011) * smooth((y - 1.588) / 0.003)          # moustache
+        side = smooth((ax - 0.012) / 0.026)
         top = 1.586 + 0.050 * smooth((ax - 0.032) / 0.03)                      # up the jaw toward the sideburn
-        return clamp((top - y) / 0.018) * (1.0 if y < 1.576 else side)
+        jaw = smooth((top - y) / 0.028) * lerp(1.0, side, smooth((y - 1.566) / 0.018))
+        r = max(jaw, must) * (1 - mouth)
+        return r if r > 0.03 else 0.0
     nc = 14
     cols = [c for c in (head_cols() if lod == 0 else [(-pi / 2 + 2 * pi * k / nc, None) for k in range(nc)]) if -0.05 < c[0] < pi + 0.05]
     rws = [r for r in (FACE_ROWS if lod == 0 else COARSE_ROWS) if r[0] < 1.645]
@@ -924,10 +1009,11 @@ def build_face_extras(M, F, lod):
                 r = region(p0.x, y); rr.append(r)
                 o = off * (1.0 + 0.5 * G2(y, 1.545, 0.012) * G2(p0.x, 0, 0.03)) if lift else off
                 pt, _ = face_point(F, a, y, t, tag, lod, off=lerp(-0.0040 if lift else -0.0008, o, smooth(r / 0.85)))
-                row.append((pt, HW, 0.86 + 0.14 * sin(p0.x * 900 + y * 700) ** 2))
+                # v is how much beard grows here, so the picture can thin it into separate hairs toward its edges.
+                row.append((pt, HW, 0.86 + 0.14 * sin(p0.x * 900 + y * 700) ** 2, (clamp((p0.x + 0.075) / 0.15), clamp(r))))
             rows.append(row); R.append(rr)
         M.grid(rows, mat, closed=False, keep=lambda j, k, R=R: max(R[j][k], R[j][k + 1], R[j + 1][k], R[j + 1][k + 1]) > 0.0,
-               orient=Vector((0, 1.58, -0.2)), min_lod=1 if lift else 0)
+               orient=Vector((0, 1.58, -0.2)), min_lod=1 if lift else 0, uv='beard', wrap_u=False)
     # Glasses: two rims, a bridge, and arms back to the ears.
     for s in (1, -1):
         E = eye_c(F, s); cx = s * (EX + 0.0015); z0 = E.z + ER + 0.0105
@@ -938,6 +1024,390 @@ def build_face_extras(M, F, lod):
     zb = eye_c(F, 1).z + ER + 0.0105
     M.grid([[(Vector((x, EY + 0.006, zb + 0.001 - 0.0)), HW, 1.0) for x in (-0.011, 0.0, 0.011)], [(Vector((x, EY + 0.002, zb + 0.001)), HW, 1.0) for x in (-0.011, 0.0, 0.011)]],
            'glasses', closed=False, orient=Vector((0, EY, zb - 0.3)), min_lod=0)
+
+
+# ── The maps ─────────────────────────────────────────────────────────────────
+# people_c.webp: RGB multiplies the part's colour (1 = as the palette says), A is coverage on hair, brows and lashes
+#   (alpha-tested in the game) and, on the head, 0 where the texel IS the colour (the eye painted on the far heads,
+#   whose skin runs over the eye; on the near head that spot is a hole with a real eyeball behind it).
+# people_n.webp: tangent-space normals, baked onto each head from a subdivided copy of the near head carrying the
+#   skin's relief (pores, the creases of the lids, under the eyes, beside the nose, across the brow, the lips' lines).
+# Pictures are painted in each region's own coordinates with numpy; rows run up, as Blender keeps them.
+
+def _np():
+    import numpy as np
+    return np
+
+
+def vnoise(h, w, cy, cx, seed):
+    """Smooth value noise of h by w texels, cells cy by cx texels."""
+    np = _np(); rng = np.random.default_rng(seed)
+    g = rng.random((int(h / cy) + 3, int(w / cx) + 3))
+    y = np.arange(h) / cy; x = np.arange(w) / cx
+    y0 = y.astype(int); x0 = x.astype(int)
+    fy = y - y0; fx = x - x0; fy = (fy * fy * (3 - 2 * fy))[:, None]; fx = (fx * fx * (3 - 2 * fx))[None, :]
+    a = g[np.ix_(y0, x0)]; b = g[np.ix_(y0, x0 + 1)]; c = g[np.ix_(y0 + 1, x0)]; d = g[np.ix_(y0 + 1, x0 + 1)]
+    return (a * (1 - fx) + b * fx) * (1 - fy) + (c * (1 - fx) + d * fx) * fy
+
+
+def _G(x, x0, w):
+    return _np().exp(-((x - x0) / w) ** 2)
+
+
+def _sm(t):
+    t = _np().clip(t, 0.0, 1.0)
+    return t * t * (3 - 2 * t)
+
+
+def paint_head(kind, w, h):
+    """The skin's colour and relief over a head region: (rgb multiplier, alpha, height 0..1)."""
+    np = _np(); F = dict(F0, **BODY[kind]['face'])
+    j, i = np.mgrid[0:h, 0:w]
+    u = (i + 0.5) / w; v = (j + 0.5) / h
+    wv = 2 * u - 1; aw = np.abs(wv)
+    t = np.where(aw <= 0.6, wv * 0.42 / 0.6, np.sign(wv) * (0.42 + (aw - 0.6) * 0.58 / 0.4))
+    a = pi / 2 + t * pi
+    y = HV0 + v * (HV1 - HV0)
+    rx = np.interp(y, [q[0] for q in HEAD], [q[1] for q in HEAD])
+    ca = np.cos(a); sa = np.sin(a)
+    ax = np.abs(ca) ** (2 / HN) * rx
+    front = _sm(sa / 0.3)
+    rgb = np.ones((h, w, 3)); al = np.ones((h, w)); H = np.full((h, w), 0.5)
+    sc = w / 448.0   # noise cells scale with the region, so both levels carry the same pattern
+    def tint(mask, col, k=1.0):
+        for c in range(3): rgb[:, :, c] *= 1 + (col[c] - 1) * np.clip(mask * k, 0, 1)
+    # Skin is never one colour: a blotchy mottle, finer grain, a little more red in places.
+    m1 = vnoise(h, w, 14 * sc, 14 * sc, 11); m2 = vnoise(h, w, 3 * sc, 3 * sc, 12); m3 = vnoise(h, w, 30 * sc, 30 * sc, 13)
+    rgb *= (1 + 0.06 * (m1 - 0.5) + 0.04 * (m2 - 0.5))[:, :, None]
+    tint(front * (m3 - 0.35), (1.0, 0.93, 0.92), 0.9)
+    # Cheeks, the nose's tip and wings, the chin a little redder; the scalp a touch paler.
+    tint(_G(y, 1.620, 0.020) * _G(ax, 0.046, 0.017) * front, (1.0, 0.87, 0.85), 0.55)
+    tint(_G(y, 1.611, 0.012) * _G(ax, 0.0, 0.011) * front, (1.0, 0.90, 0.88), 0.6)
+    tint(_G(y, 1.550, 0.010) * _G(ax, 0.0, 0.018) * front, (1.0, 0.93, 0.92), 0.5)
+    # Nostrils.
+    tint(_G(y, 1.6062, 0.0024) * _G(ax, 0.0068, 0.0032) * front, (0.25, 0.2, 0.2), 0.85)
+    # Lips: a vermilion with a border, a cupid's bow, the dark line where they meet.
+    mw = 0.0245 * (1 + 0.15 * F['lip'])
+    e = np.clip(1 - (ax / mw) ** 2, 0, 1)
+    ytop = 1.5836 + (0.0050 + 0.0008 * F['lip'] - 0.0009 * _G(ax, 0, 0.0028) + 0.0005 * _G(ax, 0.0055, 0.003)) * e ** 0.5
+    ybot = 1.5836 - (0.0066 + 0.0012 * F['lip']) * np.clip(1 - (ax / (mw * 0.86)) ** 2, 0, 1) ** 0.6
+    lip = np.clip(np.minimum((ytop - y) / 0.0006, (y - ybot) / 0.0006) + 0.5, 0, 1) * np.clip((mw - ax) / 0.0012, 0, 1) * front
+    tint(lip, (0.74, 0.46, 0.47) if kind == 'f' else (0.82, 0.58, 0.57))
+    tint(_G(y, 1.5836, 0.0005) * (ax < mw) * front, (0.35, 0.25, 0.25), 0.8)
+    # Eyes: the lash lines, the crease of the lid, the shadow under the brow, the darker skin under the eye.
+    tt = (ax - EX) / EA; o = np.clip(1 - tt * tt, 0, 1) ** 0.8
+    yup = EY + 0.0008 * tt + 0.0052 * o; ylo = EY + 0.0008 * tt - 0.0039 * o
+    ins = (np.abs(tt) < 1) & (y < yup) & (y > ylo) & (sa > 0)
+    edge = _sm((1.12 - np.abs(tt)) / 0.12) * front
+    tint(_G(y - yup, 0.0003, 0.0008) * edge, (0.18, 0.15, 0.14), 0.85 if kind == 'f' else 0.7)
+    tint(_G(y - ylo, -0.0003, 0.0005) * _sm((1 - np.abs(tt)) / 0.2) * front, (0.45, 0.38, 0.36), 0.5)
+    crease = _G(y, yup + 0.0040 * o + 0.0018, 0.0016) * _sm((1.25 - np.abs(tt)) / 0.3) * front
+    tint(crease, (0.88, 0.83, 0.83), 0.6)
+    tint(((y > yup) & (y < yup + 0.0045 * o + 0.0018)) * edge, (0.96, 0.90, 0.90), 0.8)
+    tint(_G(y, EY - 0.0095, 0.0045) * _G(ax, EX + 0.003, 0.013) * front, (0.93, 0.89, 0.91), 0.6)
+    tint(_G(ax, EX - EA - 0.001, 0.0018) * _G(y, EY, 0.0018) * front, (0.95, 0.62, 0.62), 0.6)
+    # The far heads' eye, painted where the near head has a hole: white, a brown iris, the pupil, lid shadow on top.
+    rI = np.hypot(ax - EX, y - (EY + 0.0004))
+    white = np.dstack([np.full((h, w), 0.58), np.full((h, w), 0.54), np.full((h, w), 0.50)])
+    white *= (0.55 + 0.45 * _sm((yup - y) / 0.003) * _sm(1 - np.abs(tt)))[:, :, None]
+    iris = np.clip((0.0058 - rI) / 0.0006, 0, 1); pupil = np.clip((0.0022 - rI) / 0.0005, 0, 1)
+    eye = white * (1 - iris[:, :, None]) + np.array([0.07, 0.045, 0.03]) * iris[:, :, None]
+    eye = eye * (1 - pupil[:, :, None]) + 0.008 * pupil[:, :, None]
+    rgb = np.where(ins[:, :, None], eye, rgb); al = np.where(ins, 0.0, al)
+    # Brows' shadow: skin under the hair is a little darker, and on the far heads (no brow card) it is the brow.
+    q = (ax - 0.0075) / 0.048
+    yc = 1.6735 + 0.0048 * np.sin(pi * np.clip(q, 0, 1) ** 0.75) * (1 - 0.3 * q) - 0.0012 * F['brow'] - 0.001
+    hw = 0.0048 - 0.0030 * np.clip(q, 0, 1)
+    tint(_sm(q / 0.08) * _sm((1.05 - q) / 0.15) * np.clip((hw - np.abs(y - yc)) / 0.0015 + 0.5, 0, 1) * front, (0.72, 0.68, 0.66), 0.7)
+    if kind == 'm':
+        # A shaved man's jaw and lip are blue-grey where the beard would be.
+        beard = _sm((1.600 - y) / 0.014) * front * (1 - lip) * (1 - _sm((ax - 0.058) / 0.012)) * (1 - _sm((1.545 - y) / 0.03) * 0.3)
+        tint(beard, (0.90, 0.91, 0.95), 0.8)
+    # Relief: pores, then the creases.
+    H += 0.10 * (vnoise(h, w, 1.4 * sc, 1.4 * sc, 21) - 0.5) + 0.06 * (vnoise(h, w, 4 * sc, 4 * sc, 22) - 0.5)
+    p1, p2 = np.array([0.0175, 1.6055]), np.array([0.0305, 1.5800])
+    dv = p2 - p1; s = np.clip(((ax - p1[0]) * dv[0] + (y - p1[1]) * dv[1]) / dv.dot(dv), 0, 1)
+    dd = np.hypot(ax - (p1[0] + s * dv[0]), y - (p1[1] + s * dv[1]))
+    H -= 0.40 * _G(dd, 0, 0.0012) * front * (1 - 0.6 * s)
+    H -= 0.55 * crease
+    H -= 0.25 * _G(y, ylo - 0.0060 * o - 0.0022, 0.0011) * _sm((1.2 - np.abs(tt)) / 0.4) * front
+    for yl in (1.700, 1.712, 1.724):
+        H -= 0.10 * _G(y, yl + 0.004 * (ax / 0.04) ** 2, 0.0007) * _sm((0.045 - ax) / 0.012) * front
+    H -= 0.14 * lip * (0.5 + 0.5 * np.cos(2 * pi * ax / 0.0015))
+    for ang in (-0.45, 0.0, 0.45):
+        c0 = np.array([EX + EA + 0.003, EY + 0.0005]); dn = np.array([cos(ang), sin(ang)])
+        rel_x, rel_y = ax - c0[0], y - c0[1]
+        along = rel_x * dn[0] + rel_y * dn[1]; perp = np.abs(-rel_x * dn[1] + rel_y * dn[0])
+        H -= 0.12 * _G(perp, 0, 0.0005) * ((along > 0) & (along < 0.010)) * (1 - along / 0.010) * front
+    H += 0.10 * _G(ax, 0.0042, 0.0012) * ((y > 1.5905) & (y < 1.603)) * front
+    return rgb, al, np.clip(H, 0, 1)
+
+
+def _strokes(w, h, n, seed, draw, ss=3):
+    """Rasterise n strokes with ss x ss supersampling; draw(rng, k) -> (list of (x, y) in 0..1, width in texels)."""
+    np = _np(); rng = np.random.default_rng(seed)
+    W, H = w * ss, h * ss; buf = np.zeros((H, W))
+    for k in range(n):
+        pts, wd = draw(rng, k)
+        for (x0, y0), (x1, y1) in zip(pts, pts[1:]):
+            for f in np.linspace(0, 1, 6):
+                x = (x0 + (x1 - x0) * f) * W; y = (y0 + (y1 - y0) * f) * H
+                r = max(0.5, wd * ss / 2)
+                ya, yb, xa, xb = int(max(0, y - r)), int(min(H, y + r + 1)), int(max(0, x - r)), int(min(W, x + r + 1))
+                if ya < yb and xa < xb: buf[ya:yb, xa:xb] = 1.0
+    return buf.reshape(h, ss, w, ss).mean(axis=(1, 3))
+
+
+def paint_shared():
+    """Hair, hair ends, brows, lashes, iris: (name -> (rgb, alpha))."""
+    np = _np(); out = {}
+    # Hair: locks running down the head, with gaps between them. Coverage about 60%.
+    w, h = ATLAS_PX['hair'][2:]
+    n1 = vnoise(h, w, 40, 2.6, 31); n2 = vnoise(h, w, 18, 1.3, 32); n3 = vnoise(h, w, 60, 9, 33)
+    # About 80% covered: wider gaps showed the sky and buildings behind as a pale fringe round the outline.
+    a = np.maximum(np.clip((n1 * 0.8 + n3 * 0.35 - 0.36) * 9, 0, 1), np.clip((n2 - 0.52) * 9, 0, 1))
+    out['hair'] = (np.repeat((0.80 + 0.20 * n2 * (0.7 + 0.3 * n1))[:, :, None], 3, 2), a)
+    # Hair ends: down the length (v 0 at the root, 1 at the tip) solid, then locks of uneven length.
+    w, h = ATLAS_PX['hairend'][2:]
+    v = ((np.arange(h) + 0.5) / h)[:, None]
+    ln = 0.70 + 0.28 * vnoise(1, w, 1, 3.0, 34)[0][None, :] + 0.05 * (vnoise(1, w, 1, 1.0, 35)[0][None, :] - 0.5)
+    a = np.clip((ln - v) / 0.02, 0, 1) * np.clip((vnoise(h, w, 30, 2.5, 36) - 0.25 + (0.75 - v) * 2) * 6, 0, 1)
+    out['hairend'] = (np.repeat((0.82 + 0.18 * vnoise(h, w, 25, 1.5, 37))[:, :, None], 3, 2), np.clip(a, 0, 1))
+    # Brows: hairs that rise at the inner end and lie flat toward the tail, sparse at the edges.
+    w, h = ATLAS_PX['brow'][2:]
+    def brow(rng, k):
+        u0 = rng.random() ** 0.9; v0 = 0.5 + (rng.random() - 0.5) * (0.62 - 0.25 * u0)
+        ang = radians(lerp(75, 12, min(1, u0 / 0.55))) + (rng.random() - 0.5) * 0.4
+        L = lerp(0.20, 0.10, u0)                  # of the card's length: about 7..5 mm
+        dx, dy = cos(ang) * L * 0.27, sin(ang) * L * 1.6   # the card is 48 mm long and about 12 mm tall
+        bend = 0.25 * L
+        return [(u0, v0 - dy * 0.4), (u0 + dx * 0.5, v0 + dy * 0.1), (u0 + dx + bend * 0.1, v0 + dy * 0.6 - bend * 0.3)], 0.9 if u0 < 0.8 else 0.7
+    a = _strokes(w, h, 420, 41, brow)
+    a *= _sm(np.linspace(1, 0, w) / 0.10)[None, :]
+    out['brow'] = (np.full((h, w, 3), 1.0), np.clip(a * 1.3, 0, 1))
+    # Lashes: from the lid's edge (v 0) curling up, longest in the middle, a little clumped.
+    w, h = ATLAS_PX['lash'][2:]
+    def lash(rng, k):
+        u0 = (k + rng.random()) / 90.0
+        L = (0.55 + 0.45 * sqrt(max(0.0, 1 - (2 * u0 - 1) ** 2))) * (0.75 + 0.25 * rng.random())
+        dr = (u0 - 0.5) * 0.10
+        return [(u0, 0.0), (u0 + dr * 0.4, 0.5 * L), (u0 + dr, 0.95 * L)], 1.3
+    out['lash'] = (np.full((h, w, 3), 1.0), np.clip(_strokes(w, h, 90, 42, lash) * 1.4, 0, 1))
+    # Beard and stubble: v is how much grows there (1 in the middle of it), so the hairs thin out toward its edge.
+    w, h = ATLAS_PX['beard'][2:]
+    v = ((np.arange(h) + 0.5) / h)[:, None]
+    nb = vnoise(h, w, 4, 1.3, 51) * 0.7 + vnoise(h, w, 12, 3.0, 52) * 0.3
+    # Clumps a few millimetres across decide where the edge wanders; the fine strands only fray it.
+    nc = vnoise(h, w, 9, 6, 53)
+    a = np.clip((nb * 0.85 + nc * 0.15 - (1 - v) * 0.9 - 0.02 + 0.6 * v ** 4) * 5, 0, 1)
+    out['beard'] = (np.repeat((0.62 + 0.30 * nb * (0.6 + 0.4 * nc))[:, :, None], 3, 2), a)
+    # The hairline: v 0 at the line, 1 a centimetre above it; hairs thin out toward 0.
+    w, h = ATLAS_PX['hairline'][2:]
+    v = ((np.arange(h) + 0.5) / h)[:, None]
+    nb = vnoise(h, w, 2.2, 1.2, 61) * 0.75 + vnoise(h, w, 6, 3.0, 62) * 0.25
+    out['hairline'] = (np.repeat((0.80 + 0.20 * nb)[:, :, None], 3, 2), np.clip((nb - np.maximum(0, 0.35 - v) / 0.35 * 0.9 + 0.12) * 10, 0, 1))
+    # Iris: the pupil, fibres running out from it, a paler ring part way, a dark rim; the palette gives its colour.
+    w, h = ATLAS_PX['iris'][2:]
+    jj, ii = np.mgrid[0:h, 0:w]
+    x = (ii + 0.5) / w * 2 - 1; y = (jj + 0.5) / h * 2 - 1; r = np.hypot(x, y); th = np.arctan2(y, x)
+    fib = vnoise(h, w, 2.0, 2.0, 43)
+    ang = (np.sin(th * 47 + 3 * fib) * 0.5 + 0.5) * 0.5 + 0.5 * (np.sin(th * 23 - 2 * fib) * 0.5 + 0.5)
+    val = 0.62 + 0.38 * ang * _sm((r - 0.3) / 0.2)
+    val *= 1 + 0.25 * _G(r, 0.50, 0.06)
+    val *= 1 - 0.55 * _sm((r - 0.82) / 0.14)
+    val = np.where(r < 0.29, 0.03, val) * np.where(r > 1.0, 0.6, 1.0)
+    col = np.stack([val * 1.0, val * 0.96, val * 0.86], -1)
+    out['iris'] = (np.clip(col, 0, 1), np.ones((h, w)))
+    return out
+
+
+def _img(name, pix, alpha):
+    np = _np(); h, w = pix.shape[:2]
+    im = bpy.data.images.new(name, w, h, alpha=alpha, float_buffer=False)
+    im.colorspace_settings.name = 'Non-Color'
+    im.pixels.foreach_set(np.ascontiguousarray(pix, dtype=np.float32).ravel())
+    return im
+
+
+def _read(im):
+    np = _np(); w, h = im.size
+    px = np.empty(w * h * 4, np.float32); im.pixels.foreach_get(px)
+    return px.reshape(h, w, 4)
+
+
+def _bake_setup():
+    sc = bpy.context.scene
+    sc.render.engine = 'CYCLES'
+    sc.cycles.device = 'CPU'
+    try:
+        cp = bpy.context.preferences.addons['cycles'].preferences
+        for typ in ('OPTIX', 'CUDA'):
+            try: cp.compute_device_type = typ
+            except Exception: continue
+            cp.get_devices()
+            gpus = [d for d in cp.devices if d.type == typ]
+            for d in cp.devices: d.use = d.type == typ
+            if gpus: sc.cycles.device = 'GPU'; break
+    except Exception as ex: print('bake on CPU:', ex)
+    try: sc.cycles.use_denoising = False
+    except Exception: pass
+    w = bpy.data.worlds.new('bakeworld'); sc.world = w
+    try: w.light_settings.distance = 0.05
+    except Exception: pass
+    return sc
+
+
+def bake_heads(kind, bodies, height):
+    """Normals (from a subdivided near head with the relief on it) and occlusion onto both levels' heads: region -> (normal rgb, ao)."""
+    np = _np(); sc = _bake_setup(); out = {}
+    for b in bodies: b.hide_render = True
+    HI = _img('hgt', np.dstack([np.full((ATLAS_N, ATLAS_N, 3), 0.5), np.ones((ATLAS_N, ATLAS_N))]), False)
+    hp = _read(HI)
+    x, y, w, h = ATLAS_PX[f'head0_{kind}']
+    hp[y:y + h, x:x + w, :3] = height[:, :, None]
+    HI.pixels.foreach_set(hp.ravel()); HI.update()
+
+    def dup(src, pick):
+        d = src.copy(); d.data = src.data.copy(); sc.collection.objects.link(d)
+        d.shape_key_clear()
+        for m in list(d.modifiers): d.modifiers.remove(m)
+        d.parent = None; d.matrix_world = src.matrix_world.copy()
+        bm = bmesh.new(); bm.from_mesh(d.data); uvl = bm.loops.layers.uv.get('uv')
+        dead = [f for f in bm.faces if not pick(MATS[f.material_index], [l[uvl].uv for l in f.loops])]
+        bmesh.ops.delete(bm, geom=dead, context='FACES'); bm.to_mesh(d.data); bm.free()
+        d.hide_render = False
+        return d
+
+    def in_rect(uvs, reg):
+        X, Y, W, Hh = ATLAS[reg]
+        return all(X - 1e-4 <= p.x <= X + W + 1e-4 and Y - 1e-4 <= p.y <= Y + Hh + 1e-4 for p in uvs)
+    high = dup(bodies[0], lambda m, uvs: m in ('head', 'eyewhite', 'iris') and (m != 'head' or in_rect(uvs, f'head0_{kind}')))
+    sd = high.modifiers.new('sub', 'SUBSURF'); sd.levels = 2; sd.render_levels = 2
+    hm = bpy.data.materials.new('bake_high'); hm.use_nodes = True; nt = hm.node_tree
+    bsdf = next(n for n in nt.nodes if n.type == 'BSDF_PRINCIPLED')
+    tx = nt.nodes.new('ShaderNodeTexImage'); tx.image = HI; tx.interpolation = 'Cubic'
+    uvn = nt.nodes.new('ShaderNodeUVMap'); uvn.uv_map = 'uv'; nt.links.new(uvn.outputs[0], tx.inputs[0])
+    bp = nt.nodes.new('ShaderNodeBump'); bp.inputs['Distance'].default_value = 0.0006; bp.inputs['Strength'].default_value = 1.0
+    nt.links.new(tx.outputs['Color'], bp.inputs['Height']); nt.links.new(bp.outputs['Normal'], bsdf.inputs['Normal'])
+    for i in range(len(high.material_slots)): high.material_slots[i].link = 'OBJECT'; high.material_slots[i].material = hm
+    hmat = bpy.data.materials['head']
+    for lod in (0, 1):
+        reg = f'head{lod}_{kind}'
+        low = dup(bodies[lod], lambda m, uvs: m == 'head' and in_rect(uvs, reg))
+        occl = dup(bodies[lod], lambda m, uvs: (m == 'head' and not in_rect(uvs, reg)) or m in ('body', 'arm', 'eyewhite', 'iris', 'brow', 'tee', 'trousers', 'sneakers'))
+        res = []
+        for typ in ('NORMAL', 'AO'):
+            img = bpy.data.images.new(f'bake_{typ}', ATLAS_N, ATLAS_N, alpha=False, float_buffer=True)
+            img.colorspace_settings.name = 'Non-Color'
+            img.generated_color = (0.5, 0.5, 1.0, 1.0) if typ == 'NORMAL' else (1.0, 1.0, 1.0, 1.0)
+            nd = hmat.node_tree.nodes.get('bake_target') or hmat.node_tree.nodes.new('ShaderNodeTexImage')
+            nd.name = 'bake_target'; nd.image = img
+            for q in hmat.node_tree.nodes: q.select = False
+            nd.select = True; hmat.node_tree.nodes.active = nd
+            bpy.ops.object.select_all(action='DESELECT')
+            low.select_set(True); bpy.context.view_layer.objects.active = low
+            if typ == 'NORMAL':
+                high.hide_render = False; occl.hide_render = True; high.select_set(True)
+                sc.cycles.samples = 4
+                bpy.ops.object.bake(type='NORMAL', normal_space='TANGENT', use_selected_to_active=True,
+                                    cage_extrusion=0.003 if lod == 0 else 0.012, max_ray_distance=0.012 if lod == 0 else 0.035, margin=4, use_clear=False)
+            else:
+                high.hide_render = True; occl.hide_render = False
+                sc.cycles.samples = 160
+                bpy.ops.object.bake(type='AO', use_selected_to_active=False, margin=4, use_clear=False)
+            px = _read(img); x, y, w, h = ATLAS_PX[reg]
+            res.append(px[y:y + h, x:x + w].copy())
+            bpy.data.images.remove(img)
+        out[reg] = (res[0][:, :, :3], res[1][:, :, 0])
+        bpy.data.objects.remove(low); bpy.data.objects.remove(occl)
+    bpy.data.objects.remove(high); bpy.data.images.remove(HI)
+    for b in bodies: b.hide_render = False
+    return out
+
+
+ATLAS_DONE = {}
+
+
+def write_atlas(kind, baked):
+    """Paint this kind's heads, put the shared pictures in, keep the other kind's heads from the files on disk
+    (or from this same run), and save both maps."""
+    np = _np()
+    c = np.ones((ATLAS_N, ATLAS_N, 4)); n = np.ones((ATLAS_N, ATLAS_N, 4)); n[:, :, :2] = 0.5
+    cpath, npath = (os.path.join(ROOT, 'public', 'models', f'people_{t}.webp') for t in ('c', 'n'))
+    other = 'f' if kind == 'm' else 'm'
+    for path, arr in ((cpath, c), (npath, n)):
+        if other in ATLAS_DONE or not os.path.exists(path): continue
+        try:
+            im = bpy.data.images.load(path); im.colorspace_settings.name = 'Non-Color'
+            if tuple(im.size) == (ATLAS_N, ATLAS_N):
+                px = _read(im)
+                for lod in (0, 1):
+                    x, y, w, h = ATLAS_PX[f'head{lod}_{other}']
+                    arr[y:y + h, x:x + w] = px[y:y + h, x:x + w]
+            bpy.data.images.remove(im)
+        except Exception as ex: print('atlas: could not keep', other, ex)
+    for k in ATLAS_DONE:
+        for reg, (cc, nn) in ATLAS_DONE[k].items():
+            x, y, w, h = ATLAS_PX[reg]; c[y:y + h, x:x + w] = cc; n[y:y + h, x:x + w, :3] = nn
+    mine = {}
+    for lod in (0, 1):
+        reg = f'head{lod}_{kind}'; x, y, w, h = ATLAS_PX[reg]
+        rgb, al, _ = paint_head(kind, w, h)
+        nrm, ao = baked[reg]
+        # The vertices carry the broad occlusion already; the map adds the fine part (folds, nostrils, the lips' corners).
+        cc = np.dstack([np.clip(rgb * (0.62 + 0.38 * ao[:, :, None]), 0, 1), al])
+        mine[reg] = (cc, nrm)
+        c[y:y + h, x:x + w] = cc; n[y:y + h, x:x + w, :3] = nrm
+    ATLAS_DONE[kind] = mine
+    for reg, (rgb, al) in paint_shared().items():
+        x, y, w, h = ATLAS_PX[reg]
+        c[y:y + h, x:x + w, :3] = rgb; c[y:y + h, x:x + w, 3] = al
+    # Each region's edge texels run on 4 texels into the gap round it, so filtering and the first mips never read a neighbour.
+    for x, y, w, h in ATLAS_PX.values():
+        for arr in (c, n):
+            arr[y - 4:y, x:x + w] = arr[y, x:x + w]; arr[y + h:y + h + 4, x:x + w] = arr[y + h - 1, x:x + w]
+            arr[y - 4:y + h + 4, x - 4:x] = arr[y - 4:y + h + 4, x:x + 1]; arr[y - 4:y + h + 4, x + w:x + w + 4] = arr[y - 4:y + h + 4, x + w - 1:x + w]
+    c[0:64, 0:64] = 1.0; n[0:64, 0:64, :2] = 0.5; n[0:64, 0:64, 2:] = 1.0
+    sizes = {}
+    for name, arr, path, alpha, q in (('people_c', c, cpath, True, 92), ('people_n', n, npath, False, 92)):
+        im = _img(name, arr, alpha)
+        im.filepath_raw = path; im.file_format = 'WEBP'
+        im.save(quality=q)
+        sizes[name + '_kB'] = round(os.path.getsize(path) / 1000)
+    return sizes
+
+
+def preview_maps():
+    """Let the preview sheets wear the maps too (after the export, so the .glb never carries them)."""
+    cim = bpy.data.images.get('people_c') or bpy.data.images.load(os.path.join(ROOT, 'public', 'models', 'people_c.webp'))
+    nim = bpy.data.images.get('people_n') or bpy.data.images.load(os.path.join(ROOT, 'public', 'models', 'people_n.webp'))
+    for im in (cim, nim): im.colorspace_settings.name = 'Non-Color'
+    for n in MATS:
+        m = bpy.data.materials[n]; nt = m.node_tree
+        bsdf = next((x for x in nt.nodes if x.type == 'BSDF_PRINCIPLED'), None)
+        mul = next((x for x in nt.nodes if x.type == 'VECT_MATH'), None)
+        if bsdf is None or mul is None: continue
+        uvn = nt.nodes.new('ShaderNodeUVMap'); uvn.uv_map = 'uv'
+        tx = nt.nodes.new('ShaderNodeTexImage'); tx.image = cim; nt.links.new(uvn.outputs[0], tx.inputs[0])
+        m2 = nt.nodes.new('ShaderNodeVectorMath'); m2.operation = 'MULTIPLY'
+        nt.links.new(mul.outputs[0], m2.inputs[0]); nt.links.new(tx.outputs['Color'], m2.inputs[1])
+        if n == 'head':
+            mix = nt.nodes.new('ShaderNodeMix'); mix.data_type = 'RGBA'
+            inv = nt.nodes.new('ShaderNodeMath'); inv.operation = 'SUBTRACT'; inv.inputs[0].default_value = 1.0
+            nt.links.new(tx.outputs['Alpha'], inv.inputs[1]); nt.links.new(inv.outputs[0], mix.inputs['Factor'])
+            nt.links.new(m2.outputs[0], mix.inputs['A']); nt.links.new(tx.outputs['Color'], mix.inputs['B'])
+            nt.links.new(mix.outputs['Result'], bsdf.inputs['Base Color'])
+            tn = nt.nodes.new('ShaderNodeTexImage'); tn.image = nim; nt.links.new(uvn.outputs[0], tn.inputs[0])
+            nm = nt.nodes.new('ShaderNodeNormalMap'); nm.uv_map = 'uv'
+            nt.links.new(tn.outputs['Color'], nm.inputs['Color']); nt.links.new(nm.outputs['Normal'], bsdf.inputs['Normal'])
+        else:
+            nt.links.new(m2.outputs[0], bsdf.inputs['Base Color'])
+        if CLS[n] == HAIR_C:
+            gt = nt.nodes.new('ShaderNodeMath'); gt.operation = 'GREATER_THAN'; gt.inputs[1].default_value = 0.5
+            nt.links.new(tx.outputs['Alpha'], gt.inputs[0]); nt.links.new(gt.outputs[0], bsdf.inputs['Alpha'])
+            for attr, val in (('surface_render_method', 'DITHERED'), ('blend_method', 'CLIP')):
+                try: setattr(m, attr, val)
+                except Exception: pass
 
 
 # ── Into Blender ─────────────────────────────────────────────────────────────
@@ -974,7 +1444,8 @@ def occlusion(bm, M):
             hit = tr.ray_cast(o, t * dx + b * dy + n * dz, 0.16)
             if hit[0] is not None: occ += 1 - hit[3] / 0.16
         a = 0.45 + 0.55 * max(0.0, 1 - occ / len(DIRS) * 1.3)
-        ao.append(max(a, 0.85) if CLS[p] == EYE_C else a)
+        # The head's own map carries its fine occlusion, so its vertices keep only the broad part of theirs.
+        ao.append(max(a, 0.85) if CLS[p] == EYE_C else 0.25 + 0.75 * a if p == 'head' else a)
     return ao
 
 
@@ -1179,7 +1650,7 @@ def sheets(kind, G, arm_ob, obs, which):
 
 
 def build(kind, do_render=True, do_export=True, which=('faces', 'body', 'wardrobe', 'hands')):
-    G = BODY[kind]
+    G = dict(BODY[kind], kind=kind)
     global STAGE
     STAGE = None
     make_materials()
@@ -1201,13 +1672,16 @@ def build(kind, do_render=True, do_export=True, which=('faces', 'body', 'wardrob
     ys = [v.co.z for v in bodies[0].data.vertices]
     stats['feet_to_crown'] = [round(min(ys), 3), round(max(ys), 3)]
     if do_export:
+        import time; t0 = time.time()
+        baked = bake_heads(kind, bodies, paint_head(kind, *ATLAS_PX[f'head0_{kind}'][2:])[2])
+        stats.update(write_atlas(kind, baked)); stats['bake_s'] = round(time.time() - t0, 1)
         out = os.path.join(ROOT, 'public', 'models'); os.makedirs(out, exist_ok=True)
         path = os.path.join(out, f'person_{kind}.glb')
         bpy.ops.object.select_all(action='DESELECT')
         arm_ob.select_set(True)
         for b in bodies: b.select_set(True)
         bpy.ops.export_scene.gltf(filepath=path, export_format='GLB', use_selection=True, export_yup=True, export_apply=False,
-                                  export_texcoords=False, export_normals=True, export_tangents=False, export_materials='EXPORT',
+                                  export_texcoords=True, export_normals=True, export_tangents=False, export_materials='EXPORT',
                                   export_vertex_color='ACTIVE', export_all_vertex_colors=False, export_attributes=False,
                                   export_active_vertex_color_when_no_material=True, export_animations=False,
                                   export_skins=True, export_morph=True, export_morph_normal=False, export_try_sparse_sk=True, export_try_omit_sparse_sk=True,
@@ -1220,7 +1694,10 @@ def build(kind, do_render=True, do_export=True, which=('faces', 'body', 'wardrob
         pr = g['meshes'][0]['primitives'][0]
         stats['attrs'] = sorted(pr['attributes']); stats['targets'] = len(pr.get('targets', []))
     print('STATS ' + json.dumps({kind: stats}))
-    if do_render: sheets(kind, G, arm_ob, bodies, which)
+    if do_render:
+        try: preview_maps()
+        except Exception as ex: print('preview maps:', ex)
+        sheets(kind, G, arm_ob, bodies, which)
 
 
 def _ctx():

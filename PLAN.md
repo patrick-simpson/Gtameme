@@ -88,6 +88,100 @@ pause card shows it already).
    out of the sight line (in progress with M3).
 5. **A reset button** ("Start over" on the pause card, and hold Backspace) (in
    progress with M3).
+### Fixes, U6: people remodelled in Blender: Dec 10, ET
+
+Builder Opus. Owner item 1 ("up close they still look like mannequins"). `tools/blender/people.py` now gives the people
+UVs and two shared maps baked in Blender, and remodels the parts that read worst up close; the rig, the 19 bones, the
+five morph slots, the part list (PARTS order unchanged, nothing added) and the instancing contract are untouched, so
+looks, seeds and the wire are as they were (no change to any pick list or its order).
+What was built:
+- Maps (new, shared by both bodies, 1024x1024): `public/models/people_c.webp` (152 kB; RGB multiplies the part's
+  palette colour, A = coverage for hair/brows/lashes, and on a head 0 = "this texel is the colour": the eye painted on
+  the far heads) and `people_n.webp` (30 kB; tangent-space normals). Regions (ATLAS_PX): a head per body per level
+  (448^2 near, 224^2 far), hair locks, hair ends, hairline, brows, lashes, beard, iris; everything else samples a plain
+  64^2 block (white, flat), never leaving mip 0. Painted with numpy in each region's own coordinates (skin mottle,
+  cheek/nose redness, lips with a vermilion border and cupid's bow, lash lines, lid crease, under-eye, nostrils, brow
+  shadow, a shaved man's blue-grey jaw; strands/locks/lashes/brows rasterised as strokes) and BAKED in Cycles on the
+  GPU: normals selected-to-active from a subdivided (level 2) copy of the near head carrying a painted relief (pores,
+  lid creases, nasolabial folds, under-eye lines, forehead lines, crow's feet, lip lines, philtrum) onto BOTH head
+  levels (the far head gets the near head's nose, lids and lips), and occlusion per head level against the default
+  outfit. Whole bake + paint is ~2.5 s a body; the full script ~25 s.
+- Heads: UVs round the skull (u by angle, the face 60% of the width; v by height) identical on every level; fuller
+  lips, stronger cheekbones and nose wings; female faces further from male (jaw -0.7, nose -0.6, brow -0.8, lip 1.0).
+  Eyes: iris projected with a textured iris (pupil, fibres, collarette, dark limbal ring); upper LASHES as an
+  alpha-tested card along each lid (built from the face parameters, so the blink slot closes them with the lid);
+  BROWS as alpha cards of individual hairs. Beard and stubble take a texture whose v is beard density, so they thin
+  into separate hairs at their edges instead of ending in a slab.
+- Hair: every cut gets an outer FUZZ shell on the near level (locks with ~40% gaps, alpha-tested, sharpened to the
+  pixel) so the outline breaks into strands; the solid shell thins into separate hairs over its last 8 mm above the
+  hairline (no more staircase); hairlines recede at the temples and wander (were straight lines); long hair and the
+  pony tail end in locks of uneven length. Hats unchanged.
+- Bodies: the bare arm is anatomy, not a tube (deltoid, biceps/triceps, the elbow's waist and point, forearm swell,
+  flat wrist). Legs, torso, hands, garments: unchanged geometry.
+- Game: `ent/characterAssets.ts` carries TEXCOORD_0 as `aUv` (plain block when a file has none) and loads the maps
+  (`loadPeopleMaps`, straight alpha through an ImageBitmap; `PEOPLE_MAPS` preloaded in boot.ts). `ent/character.ts`:
+  the crowd shader samples the colour map (multiply / absolute / alpha-test by class), and on medium+high the normal
+  map (derivative tangent frame, `pcPerturb`); unit 9's cloth folds, skin, hair sheen, lamp light and contact shadows
+  run on top unchanged. Phones (low) get colour + coverage, no normal map. `?pmaps=0` = without the maps (A/B).
+  `tools/assets/config.json`: people_[cn] on the raw list (no KTX: the loader reads them as they are).
+Triangles (LOD0 / LOD1 / LOD2, every part in one mesh): 35,996 / 8,106 / 1,736 (m), 35,964 / 8,254 / 1,756 (f);
+what one person actually shows near: 11,316 (was ~10.9k). File: 45,926 / 46,062 tris.
+Download: person_m/f.glb 1.65 -> 2.12 MB each in public/ (UVs + the fuzz shells, lashes, brows), shipped (meshopt,
+optimize.mjs) 789 -> about 940 kB each; maps +183 kB. People total shipped 1.58 -> 2.06 MB (+0.48 MB), public 3.31 -> 4.43 MB.
+budgets.json person_f/m raised deliberately to today's size + 3% (2,191,453 / 2,187,469 bytes, 47,444 / 47,304 tris);
+`node tools/models/check.mjs` 49 OK.
+GPU (scratch/people21/bench.mjs, 8 people at 2-5 m filling the frame, high, best of 3 x 100 frames, old files A /
+new B interleaved twice): 2.98 / 2.96 ms -> 3.08 / 3.02 ms, about +0.08 ms; after the repair round (alpha to coverage) 3.00 / 3.02 -> 3.09 / 2.98 ms, within the noise.
+Tests: net/people.mjs, net/ragdoll.mjs, fire/*.mjs (8) --noshots, fx/effects.mjs, fuel/fuel.mjs, touch/overlap.mjs,
+voices/play.mjs ALL PASS (net/looks.mjs needs `wrangler dev` on 8787 and only said "no connection", as in unit 9);
+people count and instancing unchanged (one draw per body per level, same rows); boots "errors": [] at high, q=low,
+the mainland (q=medium&bridge=8&stage=4) and --mobile; tsc clean.
+Repair round (lead's review of crops_before_after.png):
+- The "lost Santa hat" was not a dropped hat: world/christmas.ts puts a Santa hat on a hatless pedestrian whose
+  id % 4 == 1, and an id is only the order people were made on that page (local, not sent); the two runs spawned
+  different numbers of townsfolk first. Same seed, same look (hat null, bald). shots.mjs now fixes each id, so before
+  and after show the same people, Santa hats included. Every hat type was checked on purpose in the new six-face
+  sheet (beanie, cap, cap backwards, brim, Santa): all present before and after.
+- Found while checking: the near hair's fuzz layer poked through hat crowns; cap, beanie (and cuff) and brimmed hat
+  (crown, band, brim root) now sit 4-5 mm further out.
+- Beards and stubble: the density field is now smooth ramps 2-3 grid faces wide (the mouth, moustache and sideburn
+  cut-offs were steps one face wide, which drew the grid as a staircase); the beard map's edge frays in fine hairs
+  rather than clumps; beard colour = the hair's, 0.8 as bright (it faces the light and read brighter); stubble is
+  30% hair colour over skin (was 45%) so it reads as a shadow, not a patch.
+- Coverage: on a multisampled scene target (medium/high; `uA2C` follows post's sceneRT.samples) hair, brows, lashes
+  and beards use alpha to coverage, sharpened to about a pixel; elsewhere (low, FXAA-only) a plain test at 0.5. Both
+  lift alpha with the mip level (x(1 + 0.22 lod)) so locks and edges keep their coverage at a distance.
+- Hairline: the solid shell's ring offset is squared above the line, so hair lies on the skin at the hairline and
+  rises after (the thick cuts floated up to 13 mm off the forehead and the thinning band showed lit skin through the
+  gap); the band is 6 mm with fine noise; long hair recedes 40% as much at the temples.
+- Re-run after the repair: the same tests pass (looks.mjs still needs wrangler), boots "errors": [] at high, q=low,
+  the mainland and --mobile, tsc clean, check.mjs 49 OK. fire/props.mjs is flaky in its last steps ("every fire goes
+  out", "left charred"): it failed 2 of 3 runs on the ORIGINAL person files without maps and 2 of 4 on the new ones,
+  passing on both; not caused by this unit, but worth a look by whoever owns fire.
+- Pale fringe round long hair (second review): not colour bleed (the map's hair regions carry hair-grey RGB under
+  their transparent texels, ~0.9, same as the opaque ones) and not alpha to coverage (`?pa2c=0` A/B identical): it was
+  the sky, buildings and pale skin seen through the fuzz layer's ~40% gaps and the hairline's thinning band. Fuzz
+  coverage is now ~80% and the layer 40% closer in (2-6 mm), and the hairline only frays in its lowest third.
+  `?pa2c=0` stays as an A/B switch.
+- Six-face sheet: scratch/people21/faces6.mjs, crops_faces6_before_after.png (top before): a woman with long hair,
+  a woman in a beanie, an older man with cap and grey stubble, an older woman with a brimmed hat and glasses, a
+  bearded man in a Santa hat, a man with his cap backwards. Known and not new: hair shows through the Santa hat (the
+  Santa hat is not part of the look, so the cut is not tucked under it).
+Pictures scratch/people21/: before/, after/, before_low_phone/, after_low_phone/ (same views as people12 plus close
+portraits port0..2, side1, back2), cmp_<view>.png and cmp_phone_<view>.png, crops_before_after.png (top row before);
+Blender stills blender/person_<m|f>_<faces|body|wardrobe|hands>.jpg; try*/ and blender_faces_try*.jpg are the
+iterations. shots.mjs / bench.mjs / cmp.py there re-take them.
+Honest judgement: in Blender close up the heads now have eyes with lids, lashes and irises, brows made of hairs, lips,
+soft hairlines and broken hair outlines; in the game at a metre the brows, beard edges, iris colour and hair locks
+show; at walking distance (5 m+) the difference is small, and against a street photo they are still clearly game
+people: smooth lofted garments with no real hems or drape, thin uniform bodies, rubbery skin (no subsurface),
+blocky jaws, flat-soled shoes. Owed to U7: garments as real garments (hems with thickness, collars, hoods, jacket
+fronts, trouser breaks, shoe soles) with baked fold normals + AO in the free atlas space (the atlas has ~40% free);
+torso/leg anatomy and 2-3 body types (look.build only scales today; morph texel m[7] is free for a "heft" slot but
+LOD1 has no morphs); hands are still a mitten on LOD1; brim/cap shadow makes eye sockets very dark under hats; the
+afro's front edge floats; hair is still one colour shell under its fuzz (no card clumps at the crown); hair shadow
+does not use the alpha (solid shell shadows).
+
 ### Fixes, U5: cars mirror the street: Dec 10, ET
 
 Builder Opus. Owner item 2 ("crisp mirror reflections (screen-space reflections)"). Files: `src/core/post.ts`,

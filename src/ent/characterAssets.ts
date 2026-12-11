@@ -63,7 +63,7 @@ export interface PersonAsset {
 const _v = new THREE.Vector3(), _m = new THREE.Matrix4(), _n = new THREE.Matrix3(), _l = new THREE.Matrix3();
 
 function build(meshes: THREE.SkinnedMesh[], notes: string[]): THREE.BufferGeometry | null {
-  const pos: number[] = [], nor: number[] = [], col: number[] = [], skin: number[] = [], idx: number[] = [], info: number[] = [];
+  const pos: number[] = [], nor: number[] = [], col: number[] = [], skin: number[] = [], idx: number[] = [], info: number[] = [], uvs: number[] = [];
   const mor: number[][] = [[], [], [], [], []];
   const HL = BONES.indexOf('hand_l'), HR = BONES.indexOf('hand_r');
   let morphed = false;
@@ -72,7 +72,7 @@ function build(meshes: THREE.SkinnedMesh[], notes: string[]): THREE.BufferGeomet
     const part = (PARTS as readonly string[]).indexOf(mat.name);
     if (part < 0) { notes.push(`unknown material ${mat.name}`); continue; }
     const g = mesh.geometry;
-    const p = g.getAttribute('position'), n = g.getAttribute('normal'), c = g.getAttribute('color');
+    const p = g.getAttribute('position'), n = g.getAttribute('normal'), c = g.getAttribute('color'), t = g.getAttribute('uv');
     const si = g.getAttribute('skinIndex'), sw = g.getAttribute('skinWeight');
     const mp = g.morphAttributes.position;
     const eye = mat.name === 'eyewhite' || mat.name === 'iris';
@@ -91,6 +91,8 @@ function build(meshes: THREE.SkinnedMesh[], notes: string[]): THREE.BufferGeomet
       if (n) _v.fromBufferAttribute(n, i).applyMatrix3(_n).normalize(); else _v.set(0, 1, 0);
       nor.push(_v.x, _v.y, _v.z);
       if (c) col.push(c.getX(i), c.getY(i), c.getZ(i)); else col.push(1, 1, 1);
+      // getX/getY: in the shipped files the coordinates may be normalized 16-bit integers. No UVs: the plain block.
+      if (t) uvs.push(t.getX(i), t.getY(i)); else uvs.push(PLAIN_UV, PLAIN_UV);
       // The two heaviest influences, renormalised.
       let a = 0, b = 0, wa = 0, wb = 0;
       for (let k = 0; k < 4; k++) {
@@ -119,6 +121,7 @@ function build(meshes: THREE.SkinnedMesh[], notes: string[]): THREE.BufferGeomet
   out.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
   out.setAttribute('aSkin', new THREE.Float32BufferAttribute(skin, 4));
   out.setAttribute('aInfo', new THREE.Float32BufferAttribute(info, 3));
+  out.setAttribute('aUv', new THREE.Float32BufferAttribute(uvs, 2));
   if (morphed) for (let k = 0; k < MORPHS; k++) out.setAttribute(`aM${k}`, new THREE.Float32BufferAttribute(mor[k], 3));
   out.setIndex(pos.length / 3 > 65535 ? new THREE.Uint32BufferAttribute(idx, 1) : new THREE.Uint16BufferAttribute(idx, 1));
   return out;
@@ -155,6 +158,45 @@ function parse(kind: BodyKind, scene: THREE.Object3D): PersonAsset | null {
   if (J('hand_l', 0) <= 0 || J('head', 1) < J('hips', 1)) notes.push('left is not +X or up is not +Y');
   if (box.max.z < -box.min.z) notes.push('faces -Z');
   return { kind, lods, joints, notes };
+}
+
+/**
+ * The people's two shared maps (people.py, "The maps"): people_c.webp, RGB multiplying a part's colour and A its
+ * coverage (hair, brows, lashes; on a head, 0 where the texel is the colour itself), and people_n.webp, tangent-space
+ * normals baked onto the heads. Every part without a picture of its own points at the middle of a plain block.
+ */
+export const PEOPLE_MAPS: readonly string[] = ['models/people_c.webp', 'models/people_n.webp'];
+/** Where a vertex with no UVs samples: white, opaque, flat. Keep in step with NEUTRAL in people.py. */
+const PLAIN_UV = 32 / 1024;
+
+export interface PeopleMaps { color: THREE.Texture; normal: THREE.Texture }
+
+async function picture(url: string): Promise<THREE.Texture | null> {
+  try {
+    const blob = await assets.blob(url);
+    // The dev server answers a missing file with the index page.
+    if (!blob || !blob.type.startsWith('image')) return null;
+    // Straight alpha, no colour conversion: an eye painted where the alpha is 0 keeps its colour. (A canvas would
+    // premultiply it to black, so the bitmap goes to the video card as it is.)
+    const bmp = await createImageBitmap(blob, { premultiplyAlpha: 'none', colorSpaceConversion: 'none' });
+    if (!bmp.width || !bmp.height) return null;
+    const t = new THREE.Texture(bmp);
+    // Row 0 of the picture is v = 0 in the glTF's coordinates.
+    t.flipY = false; t.premultiplyAlpha = false;
+    t.colorSpace = THREE.NoColorSpace;
+    t.generateMipmaps = true; t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter;
+    t.anisotropy = 4;
+    t.needsUpdate = true;
+    return t;
+  } catch {
+    return null;
+  }
+}
+
+/** Both maps, or null (the people then draw as they did before the maps: plain colours, no relief). Never throws. */
+export async function loadPeopleMaps(): Promise<PeopleMaps | null> {
+  const [color, normal] = await Promise.all(PEOPLE_MAPS.map(picture));
+  return color && normal ? { color, normal } : null;
 }
 
 /**

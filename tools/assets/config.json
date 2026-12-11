@@ -3,6 +3,7 @@
     "^cars_wheel_",
     "^flora_mask\\.",
     "^card-",
+    "^people_[cn]\\.",
     "^(bolt|bus|cmax|coupe|cruiser|hatch|muscle|pickup|sedan|sports|taxi|tow|van)_[no]\\."
   ],
   "uastc": "(_n|_bn|_nrm|normal|_mask|damage|logo|sign|decal|label|posters?|boards|banner|text)$",

@@ -7,7 +7,7 @@ import { Game } from './core/game';
 import { captureTown } from './world/townRefl';
 import { assets } from './core/assets';
 import { carFiles, wantsCarMaps } from './ent/vehicleAssets';
-import { PEOPLE_FILES } from './ent/characterAssets';
+import { PEOPLE_FILES, PEOPLE_MAPS } from './ent/characterAssets';
 import { FLORA_FILES } from './world/floraAssets';
 import { PROPS_FILE } from './world/propAssets';
 import { MPH } from './core/util';
@@ -37,7 +37,7 @@ const game = new Game(canvas);
     ? carFiles(low ? 'only' : on('carfar') ? 'first' : 'none', wantsCarMaps(low || !!game.quality.lean, game.renderer.capabilities.maxTextureSize))
     : { far: [], opening: [], later: [] };
   const town = low ? [] : [...(on('props') && on('pbr') ? [PROPS_FILE] : []), ...(on('flora') ? FLORA_FILES : [])];
-  const opening = [...(on('people') ? PEOPLE_FILES : []), ...cars.far, ...town, ...cars.opening];
+  const opening = [...(on('people') ? [...PEOPLE_FILES, ...PEOPLE_MAPS] : []), ...cars.far, ...town, ...cars.opening];
   assets.plan([...opening, ...cars.later], opening.length);
 }
 title.attach(game);
