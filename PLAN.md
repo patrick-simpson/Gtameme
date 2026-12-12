@@ -41,6 +41,85 @@ the "Room 404" door, typed cheat words, the pun shop signs, the WDOOF billboard.
 Still owed: the pause-menu stat "Mistakes made: 0*" belongs to the M4 menu (the M1
 pause card shows it already).
 
+### Open items, V6: faces, hands and walks: Dec 11, ET
+
+Builder Opus. V5's "Owed to V6" list, judged at 3-12 m (the `mid`, `midnear`, `nightmid` crowd views and a walking third-person
+player), not at 1 m. Files: `tools/blender/people.py`, `src/ent/character.ts`, `src/ent/characterAssets.ts` (two parts
+appended), `tools/models/budgets.json` (person_m/f raised, noted in `_about`), person_m.glb and person_f.glb (people_c/n.webp
+unchanged). Rig, 19 bones, morph slots, look lists, palettes and pick order, people count and instancing unchanged (499 draw
+calls in the mid crowd bench before and after); the new parts 'scarf' and 'sbag' are appended at the END of MATS/PARTS after
+V5's 'phone', so every older part keeps its index.
+What was built, in the brief's order:
+1. Faces at 3-6 m (character.ts, head part, PHOTO path): as the pixel grows (fwidth of the bind position, 0 at 1 m, full from
+   about 3 m at 720p) the face's big shapes are painted in: the band of shadow from brow to eye and the socket, the shade
+   under the nose and down the nasolabial folds, the mouth's line and darker, redder lips, the shadow under the lower lip.
+   Brows darken (to 0.55) and keep more coverage through the mips; the whites of the eyes darken with distance (to 0.38:
+   at 5-10 m they were two staring white dots, the first thing that said "game"). Up close nothing changes (faces6 is
+   the same). Skin: each person's skin is a little lighter or darker (+-6%) and ruddier or more olive, and the cheeks'
+   flush varies, from the look's seed. Brim-shadowed sockets: their eyes no longer stare white, the socket fill (U7) is
+   unchanged; see the gap below.
+2. Creases from the pose (character.ts): a new row texel BEND0 holds both knees' and elbows' bend; each cloth vertex takes
+   the bend of the joint its bone hangs from, and the fragment shader bunches short deep ridges on the inside of the bend
+   (behind the knee, in front of the elbow) and a few long diagonal folds round the outside, with a pocket of shadow inside
+   the bend (that part still reads when the relief is under a pixel). Nothing when the limb is straight, so they come and
+   go with each stride and arm swing. Tee hems (people.py `fl_at`/`hemin`): the flare still hangs straight from the chest
+   but a tee's hem keeps a quarter of it (a shirt's 0.45), settling onto the hips instead of standing out like a skirt.
+   The crotch: the trousers' seat bridged the thighs at the front in a smooth pale panel; its front now draws back 5 cm
+   into the crotch and is shaded there (`crotch`, `seat_tint`): the beige patch is gone on the pale trousers in midnear.
+3. Hands (people.py `build_hand`): the rest pose is a relaxed curl, more toward the little finger (knuckles 0.42-0.72 rad,
+   it was 0.20-0.41), the thumb off the front of the palm curling in toward the index finger's middle joint and a little
+   thicker; every grip (fist, wheel, gun) ends exactly where it did. Middle level (prisms) the same curl. Per person a
+   little more or less curl on the near level from the seed (`gCurl`, through the fist morph).
+4. Small life: a phone being read glows (screen side only: faintly by day, plainly at night) and lights what is above it
+   (face, hair, the hand) cold and from below with a fast fall-off (row texel PHONE0: the screen's world position through
+   the hand's matrix, and how far it is raised); the chest behind it is not lit. It is read higher, at the chest
+   (shoulder 0.34, elbow 1.82; it was at the waist). Cross-body bags ('sbag': a soft bag behind the right hip, strap round
+   the side, up across the chest to the left shoulder and down the back): about one townsperson in six in a tee, shirt or
+   dress who has no backpack. Scarves ('scarf': a thick band round the neck over any collar, two ends down the chest): half
+   the townspeople in winter (season winter or snow lying), redone when that changes. Both from the look's seed like V5's
+   phone (no look list touched), never on a player's look or a uniform.
+5. Hair cards (people.py `card`): long hair (and the bob, which is long hair in the game) gets 16 cards near (7 middle) from
+   the crown's whorl down over the top, arching off the shell; curls get 40 (16) short clumps standing out of the shell and
+   falling a little, so the outline is tufts; the pony tail's core is slimmer with 8 (4) clumps round it from the band down,
+   uneven and longer than the core, ending in a brush of strands. All on the existing 'clump' picture, alpha-tested.
+6. Gait (character.ts): from the look's seed (so every screen agrees; the arm swing used the body's id before, which differs
+   between screens): stride length x0.90-1.10 (cadence follows, so feet do not slide; half as much on a run), arm swing
+   0.62-1.32, forward lean, head carriage (chin up or down), elbows' resting bend, foot spacing, hip sway 0.65-1.4; standing
+   people take the same lean, head and elbow. Walking speed already varies per walker (sim/peds.ts pace), untouched.
+- Switch: `?pv6=0` turns off the game half (face paint at distance, creases, phone glow and light, skin/gait/curl variety,
+  scarves and bags; not what is in the files). `?pphone=k` / `?pglow=k` tune the phone light and glow.
+Triangles (LOD0 / LOD1 / LOD2): m 38,618 / 9,274 / 1,790 -> 40,050 / 9,830 / 1,862; f 38,586 / 9,230 / 1,810 -> 40,018 /
+9,702 / 1,882; the default outfit near 11,812 -> 11,972. Whole files 51,742 (m) / 51,602 (f) tris. Download: person_m/f.glb
+in public 2.35 -> 2.47 / 2.46 MB; shipped (tools/assets/optimize.mjs) 1,057 -> 1,110 kB (m) and 1,056 -> 1,107 kB (f), so
+people +0.10 MB shipped (allowance 0.5). budgets.json: both raised to today's size + 3% (2,541,591 / 53,295 m; 2,534,369 /
+53,151 f) with a note in `_about`; `node tools/models/check.mjs` 49 OK.
+GPU (scratch/people27/ab.ps1: old files + old code A / new B, swapped on disk, interleaved twice, first settled sample):
+mid crowd, 14 people at 3-12 m (benchmid.mjs) A 3.06 / 3.16 ms, B 3.08 / 3.11 ms: no cost the bench can see (allowance
++0.3); 8 people at 2-5 m (bench.mjs) A 3.05 / 3.07, B 3.03 / 3.39 (the 3.39 is one noisy run; later samples in every run
+jump to 5-20 ms on this laptop, as V5 saw). Draw calls 499 both.
+Tests (scratch/people27/tests.log): net/people.mjs, net/ragdoll.mjs, fire/*.mjs (8) --noshots, fx/effects.mjs, fuel/fuel.mjs,
+touch/overlap.mjs, voices/play.mjs ALL PASS (exit 0); boots "errors": [] at high, q=low, the mainland (q=medium&bridge=8&stage=4) and
+--mobile; `npx tsc --noEmit` clean; check.mjs 49 OK. Every shot script run ended with "errors": [].
+Pictures scratch/people27/ (before = V5's files and code, the same fixed people and player look; phone_*/winter before were
+taken with the old files swapped in): before/, after/, before_low_phone/, after_low_phone/, before_winter/, after_winter/,
+cmp_<view>.png pairs (mid, mid2, midnear, nightmid, lamp, playerwalk, close, crowd, phone_night, phone_day, winter_mid,
+winter_midnear, lowphone_*), crops_mid.png, crops_midnear.png, crops_mid2.png, crops_nightmid.png, crops_lamp.png,
+crops_playerwalk.png, crops_phone_night.png, crops_winter_midnear.png (top before), crops_faces6_before_after.png,
+blender/ (after) and blender_before/ person_<m|f>_<faces|body|wardrobe|hands>.jpg, boot_*.png, tests.log, bench.log.
+shots.mjs, faces6.mjs, phone.mjs (phone readers facing the camera, night and day), bench.mjs, benchmid.mjs, ab.ps1 re-take
+them; old/ and new/ hold both sets for A/B.
+Honest judgement at play distance: the faces at 3-12 m now have eyes, brows, a nose's shade and a mouth instead of a light
+disc with two white dots; hands hang curled with a thumb instead of a stiff claw; walkers no longer share one stride and
+one swing; tees sit on the hips; the crotch patch is gone; people on phones at night are lit by them; bags and scarves add
+the small clutter real crowds have; the crown, curls and pony tails break into locks. They are still game people. The
+creases are a shading trick: visible as a darker inside of the bend and some ridges at 3-5 m, faint past that, and the
+cloth's silhouette does not change with the pose. The face paint is a fixed mask on one head shape (the face morphs move
+features by a few mm, so on extreme faces the shadows sit a little off). Brim-shadowed sockets were not raised further:
+with the eye whites darkened they read close to a photo at 3-5 m, but at 1 m the U7 fill is as it was. The phone light is
+subtle under a street lamp (it is meant for the dark between lamps). Gait variety is in the cycle's shape, not in timing
+quirks (no hesitations, no looking at shop windows). Scarves are a band, not knit with a knot; the bag is a soft box. The
+Blender preview's dark patch on a tee's shoulder (V5) is still there in the sheets only.
+
 ### Open items, V5: people look real at walking distance: Dec 11, ET
 
 Builder Opus. Judged at 3-15 m (the `mid` crowd view, a walking third-person player), not at 1 m. Files: `tools/blender/people.py`,

@@ -84,7 +84,11 @@ const MOR0 = PAL0 + PARTS.length;
 const LAMP0 = MOR0 + 4;
 /** Unit V5: the walk's phase and how much of a walk it is, for cloth and long hair that swing (sin, cos, amount, 0). */
 const SWING0 = LAMP0 + 1;
-const TEX_W = SWING0 + 1;
+/** Unit V6: how far each knee and elbow is bent (radians: knee l, knee r, elbow l, elbow r), for creases that follow the pose. */
+const BEND0 = SWING0 + 1;
+/** Unit V6: the phone's screen (world xyz) and how far it is raised to be read (w), for its glow and the light it throws on the face. */
+const PHONE0 = BEND0 + 1;
+const TEX_W = PHONE0 + 1;
 /** A person this far (m, along the ground) from a lamp head is out of its light. */
 const LAMP_R = 11;
 const LAMP_OUT = new Float32Array(3);
@@ -174,7 +178,16 @@ class Body implements Person {
   lead = 0;
   falls = 0;
   readonly seed: number;
-  readonly swagger: number;
+  /** How far the arms swing (1 = the average). Unit V6: from the look's seed (it was the body's id, which differs between screens). */
+  swagger: number;
+  /**
+   * Unit V6: this person's own walk and stance, from the look's seed so every screen sees the same: stride length
+   * (x the average), forward lean and head carriage (radians), elbows' resting bend, how wide the feet go, how much the
+   * hips sway, how curled the hands rest, and a 0..1 skin variation (the cheeks' colour).
+   */
+  gStride = 1; gLean = 0; gHead = 0; gElbow = 0; gWide = 0; gSway = 1; gCurl = 0; skinV = 0.5;
+  /** Unit V6: a scarf (winter) and a cross-body bag, from the seed; which winter the palette was made for. */
+  scarf = false; sbag = false; palWinter = false;
   readonly rgb = new Float32Array(21);
   lookKey = NaN;
   /** Skinned people: colour and visibility of every part, and which body. */
@@ -328,6 +341,17 @@ const HEFT = QS.get('pheft') !== '0';
 const SOCKET_FILL = QS.get('pfill2') === '0' ? 0 : 1.2;
 /** `?pv5=0`: without unit V5's shader work (arms that take the body type, cloth and hair that swing, light through ears). */
 const V5 = QS.get('pv5') !== '0';
+/**
+ * `?pv6=0`: without unit V6's game half (faces that keep their features at 3-6 m, creases from the pose, a phone that
+ * glows and lights the face, per-person skin tone, hand curl and gait, scarves and cross-body bags). The files' half
+ * (relaxed hands, hems, the crotch, the new hair cards) stays.
+ */
+const V6 = QS.get('pv6') !== '0';
+/** How darkness falls (0 by day, 1 at night) for the phone screens: written by People.update. */
+const NIGHT = { value: 0 };
+/** `?pphone=k`: the phone light on the face (strength) and the screen's glow at night (A/B, unit V6). */
+const PHONE_I = +(QS.get('pphone') ?? 14);
+const PHONE_GLOW = +(QS.get('pglow') ?? 1.3);
 let LAMP_NIGHT = 0;
 
 const PI_ = (n: (typeof PARTS)[number]): number => PARTS.indexOf(n);
@@ -494,6 +518,7 @@ varying float vPart;
 varying vec3 vBind;
 varying vec3 vLampV;
 varying float vLampI;
+${lit && V6 ? 'varying float vBend;\nvarying vec3 vPhoneV;\nvarying float vPhoneI;\nvarying float vSkinV;' : ''}
 vec4 pcM0, pcM1, pcM2, pcPal;
 void pcFetch() {
   int r = int(aRow + 0.5), a = int(aSkin.x + 0.5) * 3, b = int(aSkin.y + 0.5) * 3;
@@ -526,7 +551,14 @@ vec4 pcP = vec4(pcQ, 1.0);` : 'vec4 pcP = vec4(position, 1.0);';
     // The nearest street lamp, as a vector in view space from this vertex (the crowd mesh sits at the origin, so
     // `transformed` is already in world space).
     const lamp = lit ? `
-{ vec4 pcL = texelFetch(uPeople, ivec2(${LAMP0}, int(aRow + 0.5)), 0); vLampI = pcL.w; vLampV = mat3(viewMatrix) * (pcL.xyz - transformed); }` : '';
+{ vec4 pcL = texelFetch(uPeople, ivec2(${LAMP0}, int(aRow + 0.5)), 0); vLampI = pcL.w; vLampV = mat3(viewMatrix) * (pcL.xyz - transformed); }${V6 ? `
+// Unit V6: the bend of the joint this vertex's bone hangs from (knee or elbow; creases), the phone's screen (its glow on
+// the face), this person's skin variation.
+{ int pcR = int(aRow + 0.5), pcBn = int(aSkin.x + 0.5);
+  vec4 pcBd = texelFetch(uPeople, ivec2(${BEND0}, pcR), 0);
+  vBend = pcBn == 13 || pcBn == 14 ? pcBd.x : pcBn == 16 || pcBn == 17 ? pcBd.y : pcBn == 6 || pcBn == 7 ? pcBd.z : pcBn == 10 || pcBn == 11 ? pcBd.w : 0.0;
+  vec4 pcPh = texelFetch(uPeople, ivec2(${PHONE0}, pcR), 0); vPhoneI = pcPh.w; vPhoneV = mat3(viewMatrix) * (pcPh.xyz - transformed);
+  vSkinV = texelFetch(uPeople, ivec2(${SWING0}, pcR), 0).w; }` : ''}` : '';
     shader.vertexShader = v.replace('void main() {', `${HEFT_GLSL}\nvoid main() {`).replace('#include <begin_vertex>',
       (lit ? '' : `pcFetch();\n${maps ? 'vPUv = aUv; vCls = aInfo.x;\n' : ''}`) + shape + heft + '\nvec3 transformed = vec3(dot(pcM0, pcP), dot(pcM1, pcP), dot(pcM2, pcP)) * pcPal.a;' + lamp);
     if (!lit && maps) {
@@ -538,10 +570,12 @@ vec4 pcP = vec4(pcQ, 1.0);` : 'vec4 pcP = vec4(position, 1.0);';
     }
     if (lit) {
       shader.uniforms.uFill = FILL;
+      if (V6) shader.uniforms.uNight = NIGHT;
       // The street lamp: sodium-warm, falling off with distance, wrapped a little round the body the way a big
       // diffuse lamp head lights a person (no shadow: it is one lamp, close, and above).
       shader.fragmentShader = shader.fragmentShader
         .replace('#include <common>', `#include <common>\nuniform float uFill;\nvarying vec3 vLampV;\nvarying float vLampI;\nvarying float vCls;\nvarying float vPart;\nvarying vec3 vBind;\nvarying vec2 vPUv;
+${V6 ? 'uniform float uNight;\nvarying float vBend;\nvarying vec3 vPhoneV;\nvarying float vPhoneI;\nvarying float vSkinV;' : ''}
 ${maps ? `uniform sampler2D uPeopleC;\nuniform sampler2D uPeopleN;\nuniform float uA2C;\n${PERTURB_GLSL}` : ''}`)
         // The colour map (unit U6) multiplies the part's colour. On hair, brows and lashes its alpha is coverage, tested
         // and sharpened to the pixel so a lock's edge stays crisp instead of going to mush with distance; on a head,
@@ -554,7 +588,7 @@ ${maps ? `uniform sampler2D uPeopleC;\nuniform sampler2D uPeopleN;\nuniform floa
     // edge does not thin away with distance.
     vec2 pcTs = vPUv * 1024.0;
     float pcLod = max(0.0, 0.5 * log2(max(dot(dFdx(pcTs), dFdx(pcTs)), dot(dFdy(pcTs), dFdy(pcTs)))));
-    float pcA = pcTx.a * (1.0 + 0.22 * pcLod);
+    float pcA = pcTx.a * (1.0 + ${V6 ? `(int(vPart + 0.5) == ${PI_('brow')} ? 0.5 : 0.22)` : '0.22'} * pcLod);
     if (uA2C > 0.5) {
       // Multisampled target: alpha to coverage, sharpened to about a pixel, so edges are smooth and never dissolve.
       pcA = clamp((pcA - 0.5) / max(fwidth(pcA), 1e-4) + 0.5, 0.0, 1.0);
@@ -570,7 +604,18 @@ if (vLampI > 0.001) {
   float pcLd = length(vLampV);
   float pcLn = dot(normal, vLampV / pcLd);
   reflectedLight.directDiffuse += BRDF_Lambert(diffuseColor.rgb) * vec3(1.0, 0.60, 0.27) * vLampI * clamp((pcLn + 0.4) / 1.4, 0.0, 1.0) / (1.0 + 0.09 * pcLd * pcLd);
-}`);
+}${V6 ? `
+// Unit V6: a phone being read glows (faintly by day, plainly at night) and lights the face bent over it, cold and from
+// below, falling off fast: at night the first thing you see of someone on their phone.
+if (vPhoneI > 0.01) {
+  if (int(vPart + 0.5) == ${PI_('phone')}) { if (vBind.z > 0.0245) totalEmissiveRadiance += vec3(0.50, 0.68, 1.0) * vPhoneI * (0.18 + ${PHONE_GLOW.toFixed(2)} * uNight); }
+  else if (uNight > 0.02) {
+    // The screen faces up to the eyes: only what is above it (face, hair, the hand's top) sees it, not the chest behind.
+    float pcPd = length(vPhoneV); vec3 pcPl = vPhoneV / max(pcPd, 1e-3);
+    float pcAbove = smoothstep(0.02, 0.16, -dot(vPhoneV, normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz)));
+    reflectedLight.directDiffuse += BRDF_Lambert(diffuseColor.rgb) * vec3(0.55, 0.70, 1.0) * (${PHONE_I.toFixed(2)} * vPhoneI * uNight * pcAbove) * clamp((dot(normal, pcPl) + 0.15) / 1.15, 0.0, 1.0) / (1.0 + 22.0 * pcPd * pcPd);
+  }
+}` : ''}`);
     }
     if (!pbr) return;
     const P = PI_;
@@ -595,6 +640,30 @@ if (pcC == 1) {
   float pcR = sin(vBind.y * 150.0 + 6.0 * pcN3(vBind * 30.0)) * pcJ;
   pcBH = (pcF * 0.009 + pcR * 0.0018 * pcKeep(24.0, pcPx));
   diffuseColor.rgb *= 0.86 + 0.2 * pcF - 0.10 * max(-pcR, 0.0);
+${V6 ? `  // Unit V6: creases that follow the pose. A bent knee or elbow bunches the cloth on the inside of the bend into short
+  // deep ridges in shadow and draws a few long diagonal folds round the outside; straight, the cloth is smooth there.
+  // From the bend this vertex's bone hangs from (row texel BEND0), so they come and go with every stride and swing.
+  {
+    float pcBf = clamp((vBend - 0.12) / 0.85, 0.0, 1.3);
+    if (pcBf > 0.0) {
+      float pcAx2 = abs(vBind.x);
+      float pcKn = exp(-pow((vBind.y - 0.485) / 0.085, 2.0)) * (1.0 - smoothstep(0.15, 0.20, pcAx2)) * step(vBind.y, 0.75);
+      float pcEl = exp(-pow((vBind.y - 1.095) / 0.075, 2.0)) * smoothstep(0.10, 0.13, pcAx2);
+      bool pcIsK = pcKn > pcEl;
+      float pcJy = pcIsK ? 0.485 : 1.095;
+      // Inside of the bend: behind the knee, in front of the elbow.
+      float pcIn = pcIsK ? 1.0 - smoothstep(-0.035, 0.015, vBind.z) : smoothstep(-0.025, 0.020, vBind.z);
+      float pcZ = max(pcKn, pcEl) * pcBf;
+      float pcLx = vBind.x - sign(vBind.x) * (pcIsK ? 0.092 : 0.17);
+      float pcRi = sin((vBind.y - pcJy) * 270.0 + 4.0 * pcN3(vBind * vec3(60.0, 14.0, 60.0)));
+      float pcDg = sin((vBind.y - pcJy) * 120.0 + pcLx * (pcIsK ? 70.0 : 90.0) * sign(vBind.z + 0.01) + 2.0 * pcN3(vBind * 25.0));
+      float pcCr = mix(pcDg * 0.55, pcRi, pcIn);
+      pcBH += 0.0024 * pcZ * pcCr * pcKeep(43.0, pcPx);
+      // The shade of it: the inside of the bend is a pocket of shadow, and the creases' valleys darken, which is what
+      // still reads when the relief itself is smaller than a pixel.
+      diffuseColor.rgb *= 1.0 - pcZ * (0.26 * pcIn + 0.22 * max(-pcCr, 0.0) * (0.5 + 0.5 * pcIn));
+    }
+  }` : ''}
   bool pcDenim = pcPt == ${P('jeans')};
   bool pcKnit = pcPt == ${P('hoodie')} || pcPt == ${P('beanie')};
   if (pcDenim) {
@@ -622,6 +691,8 @@ if (pcC == 1) {
   float pcSk = pcKeep(300.0, pcPx);
   pcBH = 0.0007 * pcS * pcSk;
   diffuseColor.rgb *= mix(1.0, 0.72 + 0.5 * pcS, 0.5 + 0.5 * pcSk);
+${V6 ? `  // Unit V6: brows hold their dark at distance (thinned by the mips they went to a faint smudge on a light face).
+  if (pcPt == ${P('brow')}) diffuseColor.rgb *= 1.0 - 0.45 * smoothstep(0.0016, 0.0055, pcPx);` : ''}
 } else if (pcC == 0 && vBind.y > 1.50 && pcPt == ${P('head')}) {
   // The face's colour: redder cheeks, nose and ears, a cooler jaw, a faint mottle.
   float pcAx = abs(vBind.x);
@@ -629,12 +700,33 @@ if (pcC == 1) {
   float pcNose = exp(-pow((vBind.y - 1.612) / 0.015, 2.0) - pow(pcAx / 0.010, 2.0)) * step(0.0, vBind.z);
   float pcEar = smoothstep(0.065, 0.078, pcAx) * exp(-pow((vBind.y - 1.63) / 0.03, 2.0));
   float pcJaw = exp(-pow((vBind.y - 1.565) / 0.03, 2.0)) * smoothstep(0.0, 0.02, vBind.z);
-  diffuseColor.rgb *= mix(vec3(1.0), vec3(1.04, 0.90, 0.88), clamp(pcCheek * 0.8 + pcNose * 0.7 + pcEar * 0.6, 0.0, 1.0));
+  diffuseColor.rgb *= mix(vec3(1.0), vec3(1.04, 0.90, 0.88), clamp(pcCheek * 0.8 * ${V6 ? '(0.55 + 0.9 * vSkinV)' : '1.0'} + pcNose * 0.7 + pcEar * 0.6, 0.0, 1.0));
   diffuseColor.rgb *= mix(vec3(1.0), vec3(0.95, 0.96, 1.0), pcJaw * 0.5);
   diffuseColor.rgb *= 0.97 + 0.06 * pcN3(vBind * 300.0) * pcKeep(300.0, pcPx);
+${V6 ? `  // Unit V6: at 3-6 m the head's maps are a few texels and the face went to a smooth light disc. What a face is at that
+  // distance in a photograph is its big shapes: the band of shadow from brow to eye, the dark of the eyes, the shade
+  // under the nose and down the nasolabial folds, the line of the mouth and its darker lips, the shadow under the lower
+  // lip. They are painted in here as the pixel grows (nothing changes up close, where the model and its maps have them).
+  float pcFar = smoothstep(0.0016, 0.0055, pcPx) * smoothstep(0.035, 0.065, vBind.z);
+  if (pcFar > 0.0) {
+    float pcFy = vBind.y;
+    float pcSock = exp(-pow((pcFy - 1.661) / 0.013, 2.0) - pow((pcAx - 0.029) / 0.021, 2.0));
+    float pcBrowB = exp(-pow((pcFy - 1.676) / 0.0055, 2.0) - pow((pcAx - 0.033) / 0.020, 2.0));
+    vec2 pcNa = vec2(0.0165, 1.607), pcNb = vec2(0.0300, 1.577), pcNp = vec2(pcAx, pcFy) - pcNa, pcNd = pcNb - pcNa;
+    float pcNaso = exp(-pow(length(pcNp - pcNd * clamp(dot(pcNp, pcNd) / dot(pcNd, pcNd), 0.0, 1.0)) / 0.0038, 2.0));
+    float pcUnder = exp(-pow((pcFy - 1.5995) / 0.0045, 2.0) - pow(pcAx / 0.013, 2.0));
+    float pcLip = exp(-pow((pcFy - 1.5832) / 0.0068, 2.0)) * (1.0 - smoothstep(0.019, 0.027, pcAx));
+    float pcLine = exp(-pow((pcFy - 1.5836) / 0.0019, 2.0)) * (1.0 - smoothstep(0.021, 0.027, pcAx));
+    float pcChin = exp(-pow((pcFy - 1.5675) / 0.0045, 2.0) - pow(pcAx / 0.016, 2.0));
+    diffuseColor.rgb *= 1.0 - pcFar * clamp(0.30 * pcSock + 0.34 * pcBrowB + 0.20 * pcNaso + 0.24 * pcUnder + 0.30 * pcLine + 0.14 * pcChin, 0.0, 0.6);
+    diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.80, 0.56, 0.56), pcFar * 0.55 * pcLip);
+  }` : ''}
 }` : `
 if (pcC == 1) diffuseColor.rgb *= 1.0 + 0.07 * pcNear * pcW.x * pcW.y + 0.035 * sin(vBind.y * 31.0 + 2.0 * sin(vBind.x * 17.0 + vBind.z * 13.0));`}
-if (pcC == 0) diffuseColor.rgb *= vec3(1.0, 0.985, 0.975) + vec3(0.03, 0.045, 0.045) * sin(vBind.y * 23.0 + 3.0 * sin(vBind.x * 41.0 + vBind.z * 29.0));`)
+if (pcC == 0) diffuseColor.rgb *= vec3(1.0, 0.985, 0.975) + vec3(0.03, 0.045, 0.045) * sin(vBind.y * 23.0 + 3.0 * sin(vBind.x * 41.0 + vBind.z * 29.0));
+${V6 && PHOTO ? `// Unit V6: the whites of the eyes are in the shade of the lids and sockets; at distance they read as two staring white
+// dots, so they darken as the pixel grows (a photograph at 5 m shows the eyes as dark).
+if (pcC == 6 && pcPt == ${P('eyewhite')}) diffuseColor.rgb *= 1.0 - 0.62 * smoothstep(0.0010, 0.0040, pcPx);` : ''}`)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
 ${maps ? '{ vec3 pcMn = vec3(texture2D(uPeopleN, vPUv).rg * 2.0 - 1.0, 0.0); pcMn.y = -pcMn.y; pcMn.z = sqrt(max(0.0, 1.0 - dot(pcMn.xy, pcMn.xy))); normal = pcPerturb(-vViewPosition, normal, pcMn, vPUv); }' : ''}
 ${PHOTO ? 'if (pcBH != 0.0) normal = pcBump(-vViewPosition, normal, pcBH);' : 'if (pcC == 1) normal = normalize(normal + 0.10 * pcNear * vec3(pcW.x, pcW.y, 0.0));'}
@@ -744,6 +836,11 @@ function strideLen(v: number, run: boolean): number {
   return run ? 1 + 0.4 * v : Math.max(0.3, 1.14 * Math.sqrt(v));
 }
 
+/** Unit V6: this body's own stride at speed v: long-legged strollers and short quick steppers (half as much on a run). */
+function strideOf(b: Body, v: number, run: boolean): number {
+  return strideLen(v, run) * (run ? 1 + (b.gStride - 1) * 0.5 : b.gStride);
+}
+
 function blendTime(from: Pose, to: Pose): number {
   if (from === 'down') return 0.5;                  // getting up
   if (to === 'down') return 0.1;                    // the fall has its own timing
@@ -781,15 +878,17 @@ function stand(b: Body, o: Float32Array): void {
   o[SROLL] = -roll * 1.25;
   o[LEAN] = 0.02 - 0.012 * breath;
   o[TWIST] = 0.05 * Math.sin(t * 0.31 + s);
+  // Unit V6: everyone stands their own way (a slouch, a straight back, chin up or down).
+  o[LEAN] += b.gLean * 0.7;
   o[HYAW] = 0.6 * (drift(t * 0.3 + 3.1, s + 11) * 2 - 1);
-  o[HPITCH] = 0.03 + 0.1 * (drift(t * 0.21, s + 5) * 2 - 1);
+  o[HPITCH] = 0.03 + 0.1 * (drift(t * 0.21, s + 5) * 2 - 1) + b.gHead;
   o[HROLL] = roll * 0.5;
   for (let i = 0; i < 2; i++) {
     const side = i ? -1 : 1, k = i * 3;
     o[ASW + k] = 0.05 + 0.03 * Math.sin(t * 0.6 + s + i * 2) - 0.03 * side * sh;
     o[AAB + k] = 0.1 + 0.012 * breath + 0.03 * side * sh;
     // Unit V5: a relaxed arm hangs with the elbow a little more bent (0.22 read as stiff at walking distance).
-    o[AEL + k] = 0.30 + 0.05 * Math.sin(t * 0.47 + s + i);
+    o[AEL + k] = 0.30 + b.gElbow * 0.7 + 0.05 * Math.sin(t * 0.47 + s + i);
   }
   o[BREATH] = breath;
 }
@@ -800,7 +899,7 @@ function gait(b: Body, o: Float32Array, run: boolean): void {
   const v = b.wading ? Math.min(b.gaitSpeed, 1.5) : b.gaitSpeed;
   // Barely moving is nearly standing: without this a crawl is a slow-motion march.
   const g = smooth(v / 0.6);
-  const S = strideLen(v, run);
+  const S = strideOf(b, v, run);
   // Fraction of the cycle a foot spends on the ground. Under half means both are in the air at once.
   const D = run ? clamp(0.95 / S, 0.22, 0.4) : Math.min(0.62, 0.9 / S);
   const travel = S * D;
@@ -847,16 +946,17 @@ function gait(b: Body, o: Float32Array, run: boolean): void {
   o[PITCH] = pitch;
   // Over the left foot at mid-stance: hips sway that way and the free side drops.
   const side = Math.sin(TAU * (ph - D / 2 + 0.25)) * g;
-  const roll = (run ? 0.045 : 0.055) * side;
+  // (Unit V6: some sway their hips more than others.)
+  const roll = (run ? 0.045 : 0.055) * side * b.gSway;
   o[ROLL] = roll;
-  o[RX] = (run ? 0.012 : 0.022) * side;
+  o[RX] = (run ? 0.012 : 0.022) * side * b.gSway;
   const yaw = -(run ? 0.17 : Math.min(0.16, 0.1 * S / 1.35)) * g * Math.cos(TAU * ph);
   o[YAW] = yaw;
   o[TWIST] = -yaw * (run ? 2.3 : 1.9);
   o[SROLL] = -roll * 1.2;
-  o[LEAN] = (run ? 0.08 + 0.014 * v : 0.03 + 0.015 * v) * g;
+  o[LEAN] = (run ? 0.08 + 0.014 * v : 0.03 + 0.015 * v) * g + b.gLean;
   o[HYAW] = -(yaw + o[TWIST]);
-  o[HPITCH] = -(pitch + o[LEAN]) * 0.8 + 0.02 * g * Math.cos(2 * TAU * ph);
+  o[HPITCH] = -(pitch + o[LEAN]) * 0.8 + 0.02 * g * Math.cos(2 * TAU * ph) + b.gHead;
   o[HROLL] = roll * 0.3;
 
   for (let i = 0; i < 2; i++) {
@@ -865,7 +965,7 @@ function gait(b: Body, o: Float32Array, run: boolean): void {
   }
   // Legs lean against the pelvis's sway and tilt so the feet stay under the body, near one line.
   const tilt = -roll - o[RX] / 0.8;
-  const narrow = lerp(0.03, -0.035, g);
+  const narrow = lerp(0.03, -0.035, g) + b.gWide * g;
   o[LAB] = tilt + narrow;
   o[LAB + 4] = -tilt + narrow;
 
@@ -876,7 +976,7 @@ function gait(b: Body, o: Float32Array, run: boolean): void {
     const a = (i ? -sw : sw), k = i * 3;
     o[ASW + k] = (run ? 0.12 : 0.04) * g + A * a;
     o[AAB + k] = lerp(0.1, run ? 0.17 : 0.09, g);
-    o[AEL + k] = run ? lerp(0.22, 1.45 + 0.3 * a, g) : 0.22 + (0.1 + 0.28 * Math.max(0, a)) * g;
+    o[AEL + k] = run ? lerp(0.22, 1.45 + 0.3 * a, g) : 0.22 + b.gElbow + (0.1 + 0.28 * Math.max(0, a)) * g;
   }
   o[BREATH] = Math.sin(b.t * (run ? 4 : 2));
 }
@@ -1069,9 +1169,11 @@ function aimOver(b: Body, c: Float32Array): void {
 /** Unit V5: reading a phone held in the right hand: forearm up, the hand in front of the chest, head bowed to it. */
 function phoneOver(b: Body, c: Float32Array): void {
   const w = smooth(b.phoneUp), k = 3;
-  c[ASW + k] = lerp(c[ASW + k], 0.26 + 0.03 * Math.sin(b.t * 0.7 + b.seed), w);
-  c[AAB + k] = lerp(c[AAB + k], -0.24, w);
-  c[AEL + k] = lerp(c[AEL + k], 1.62 + 0.05 * Math.sin(b.t * 0.5 + b.seed), w);
+  // (Unit V6: held higher, at the chest, screen tipped up to the eyes; at 0.26 / 1.62 it was read at the waist.)
+  const up = V6 ? 1 : 0;
+  c[ASW + k] = lerp(c[ASW + k], 0.26 + 0.08 * up + 0.03 * Math.sin(b.t * 0.7 + b.seed), w);
+  c[AAB + k] = lerp(c[AAB + k], -0.24 - 0.06 * up, w);
+  c[AEL + k] = lerp(c[AEL + k], 1.62 + 0.20 * up + 0.05 * Math.sin(b.t * 0.5 + b.seed), w);
   c[HPITCH] += 0.30 * w;
   c[HYAW] *= 1 - 0.7 * w;
 }
@@ -1478,6 +1580,8 @@ const CUTS_M: HairCut[] = ['crop', 'crop', 'crop', 'part', 'part', 'curls', 'afr
 const TOPS_F: TopKind[] = ['tee', 'tee', 'shirt', 'hoodie', 'jacket', 'dress', 'dress'];
 const TOPS_M: TopKind[] = ['tee', 'tee', 'shirt', 'shirt', 'hoodie', 'jacket', 'jacket'];
 const IRIS = [0x3a2414, 0x3a2414, 0x4a2e18, 0x2a1a10, 0x5a6a48, 0x4a6a8a, 0x6a5a3a];
+/** Unit V6: winter scarves, wool colours. */
+const SCARVES = [0x7a2430, 0x2a3550, 0x5a5a5e, 0xa88a62, 0x2f4a3a, 0xb8b0a0, 0x8a3a20, 0x3a2a3a, 0x9a8a2a];
 /** jaw, nose, brow, age: the faces the one head is pulled into. The last is Dess: nobody's twin, and tired. */
 const FACES = [[0, 0, 0, 0], [0.8, 0.5, 0.7, 0], [-0.8, -0.6, -0.4, 0], [0.3, 0.9, 0.2, 1], [-0.4, 0.6, -0.7, 0.55], [0.9, -0.5, 0.3, 0.3], [-0.2, 0.2, 0.9, 0.8], [0.5, -0.8, -0.5, 0], [0.15, -0.15, 0.2, 0.4]];
 const DESS_FACE = FACES.length - 1;
@@ -1689,6 +1793,7 @@ export class People implements PeopleApi {
     FILL.value = PEOPLE_FILL * g.sky.night;
     A2C.value = PEOPLE_A2C && ((g.post as unknown as { sceneRT?: THREE.WebGLRenderTarget } | null)?.sceneRT?.samples ?? 0) > 0 ? 1 : 0;
     LAMP_NIGHT = g.sky.night;
+    NIGHT.value = g.sky.night;
     OUT_M = this.mesh.instanceMatrix.array as Float32Array;
     OUT_C = this.tint.array as Float32Array;
     OUT_S = this.shape.array as Float32Array;
@@ -1818,7 +1923,7 @@ export class People implements PeopleApi {
     if (b.shown === 'walk' || b.shown === 'run') {
       // Wading keeps its cadence from the real speed, so the short wading stride just slips a little in the water.
       // Going backwards, the cycle runs backwards: the planted foot then moves forward under the body, with the ground.
-      b.phase += (b.back ? -1 : 1) * (b.speed / hk * dt) / strideLen(b.gaitSpeed, b.shown === 'run' && !b.wading) * (b.wading ? 0.7 : 1);
+      b.phase += (b.back ? -1 : 1) * (b.speed / hk * dt) / strideOf(b, b.gaitSpeed, b.shown === 'run' && !b.wading) * (b.wading ? 0.7 : 1);
       b.phase -= Math.floor(b.phase);
     } else if (b.shown === 'swim') {
       // A slow tick even when still, so treading water keeps moving.
@@ -1862,8 +1967,10 @@ export class People implements PeopleApi {
     m[6] = damp(m[6], still * 0.5 * (drift(b.t * 0.31, b.seed + 22) * 2 - 1), 14, dt);
     const aim = lying || b.shown === 'swim' ? 0 : smooth(b.aim);
     const wheel = b.shown === 'sit' && !b.bench ? 1 : 0;
-    const fist = b.shown === 'run' && !b.wading ? 0.75 : b.shown === 'jump' || b.shown === 'fall' ? 0 : b.shown === 'walk' ? 0.15 : 0.05;
+    let fist = b.shown === 'run' && !b.wading ? 0.75 : b.shown === 'jump' || b.shown === 'fall' ? 0 : b.shown === 'walk' ? 0.15 : 0.05;
     const r = 1 - Math.exp(-10 * dt);
+    // (Unit V6: a resting hand is curled more on some people than others: gCurl, from the seed.)
+    if (fist < 0.5) fist = Math.min(0.5, fist + b.gCurl);
     m[8] += (fist * (1 - wheel) * (b.aimTwo ? 1 - aim : 1) - m[8]) * r; m[9] += (Math.max(wheel, b.aimTwo ? aim * 0.8 : 0) - m[9]) * r; m[10] = 0;
     m[12] += (fist * (1 - wheel) * (1 - aim) - m[12]) * r; m[13] += (wheel * (1 - aim) - m[13]) * r; m[14] += (aim - m[14]) * r;
     if (b.emoteW > 0) {
@@ -1890,8 +1997,10 @@ export class People implements PeopleApi {
 
   /** Colour and visibility of every part of a skinned body, and which body it is. Redone only when the look is replaced. */
   private palette(b: Body): void {
-    if (b.palFor === b.look) return;
-    b.palFor = b.look;
+    // Unit V6: scarves come out in winter (or with snow lying), so the palette is redone when that changes too.
+    const sky = this.game.sky, winter = V6 && !!sky && (sky.season === 'winter' || sky.snowCover > 0.15);
+    if (b.palFor === b.look && b.palWinter === winter) return;
+    b.palFor = b.look; b.palWinter = winter;
     const L = b.look as StyledLook, pal = b.pal;
     // A plain Look: one colour head to foot is the coveralls (Dess); otherwise a uniform.
     const plain = L.cut === undefined && L.topKind === undefined;
@@ -1904,7 +2013,25 @@ export class People implements PeopleApi {
     // Unit V5: about one townsperson in five has a phone in hand. From the seed (no look list or pick changes); never a
     // player's look (toStyled always writes glassesColor, randomLook never does), never a plain uniform.
     b.phone = V5 && !plain && !('glassesColor' in L) && hash2((L.seed ?? b.seed) + 17, 913) < 0.2;
+    // Unit V6: the same rule for the rest of the small things a townsperson has about them and for how they carry
+    // themselves; from the look's seed (no look list or pick changes), so every screen agrees. A player's look gets the
+    // walk and the skin, never a bag or scarf it did not choose.
+    const sd = L.seed ?? b.seed, H = (k: number): number => hash2(sd + 31 * k, 977);
+    const town = V6 && !plain && !('glassesColor' in L);
+    if (V6) {
+      b.gStride = 0.90 + 0.20 * (H(1) + H(2)) / 2;
+      b.swagger = 0.62 + 0.70 * H(3);
+      b.gLean = -0.025 + 0.075 * H(4) ** 1.5;
+      b.gHead = -0.05 + 0.13 * H(5);
+      b.gElbow = 0.18 * H(6);
+      b.gWide = -0.012 + 0.03 * H(7);
+      b.gSway = 0.65 + 0.75 * H(8);
+      b.gCurl = 0.18 * H(9);
+      b.skinV = H(10);
+    }
     const bottom: BottomKind = top === 'coverall' ? 'trousers' : L.bottomKind ?? 'trousers';
+    b.sbag = town && !L.bag && (top === 'tee' || top === 'shirt' || top === 'dress') && H(11) < 0.16;
+    b.scarf = town && winter && top !== 'coverall' && H(12) < 0.5;
     const shoes = L.shoeKind ?? 'boots';
     const hat = L.hat !== null, hk: HatKind = L.hatKind ?? 'cap';
     const bare = bottom === 'shorts' || bottom === 'skirt' || top === 'dress';
@@ -1948,9 +2075,17 @@ export class People implements PeopleApi {
         // The belt is cut to go outside the coveralls; every other top hangs over where one would be.
         case 'belt': hex = 0x2a1c12; on = top === 'coverall'; break;
         case 'phone': hex = [0x16171a, 0x1c1d22, 0x3a3d44, 0x5a4a52][(L.seed ?? b.seed) % 4]; on = b.phone; break;
+        case 'scarf': hex = SCARVES[Math.floor(H(13) * SCARVES.length)]; on = b.scarf; break;
+        case 'sbag': hex = [0x4a3222, 0x23252b, 0x6b5a44, 0x3a4a3a, 0x7a2e2a][Math.floor(H(14) * 5)]; on = b.sbag; break;
       }
       COLOR.setHex(hex);
       pal[i * 4] = COLOR.r * k; pal[i * 4 + 1] = COLOR.g * k; pal[i * 4 + 2] = COLOR.b * k;
+      if (V6 && (p === 'head' || p === 'body' || p === 'arm' || p === 'leg')) {
+        // Unit V6: no two people's skin is the same colour even from one swatch: a little lighter or darker, ruddier or
+        // more olive (the cheeks' flush varies in the shader from the same number).
+        const v = 0.94 + 0.12 * H(15), w = (H(16) - 0.5) * 0.06;
+        pal[i * 4] *= v * (1 + w); pal[i * 4 + 1] *= v; pal[i * 4 + 2] *= v * (1 - w * 1.4);
+      }
       if (p === 'stubble') {
         // Stubble is skin with the hair's colour coming through it: a shadow on the jaw, not a patch (0.45 before unit U6).
         pal[i * 4] = lerp(pal[0], pal[i * 4], 0.3); pal[i * 4 + 1] = lerp(pal[1], pal[i * 4 + 1], 0.3); pal[i * 4 + 2] = lerp(pal[2], pal[i * 4 + 2], 0.3);
@@ -2000,7 +2135,10 @@ export class People implements PeopleApi {
       // Unit V5: the swing of hanging cloth and long hair (pcSwing): the walk's phase and how much of a walk this is.
       const q = o + SWING0 * 4, walking = !b.rag && (b.shown === 'walk' || b.shown === 'run');
       D[q] = Math.sin(TAU * b.phase); D[q + 1] = Math.cos(TAU * b.phase);
-      D[q + 2] = walking ? Math.min(b.gaitSpeed / 1.4, 1.6) : 0; D[q + 3] = 0;
+      D[q + 2] = walking ? Math.min(b.gaitSpeed / 1.4, 1.6) : 0; D[q + 3] = b.skinV;
+      // Unit V6: knees and elbows, for the creases that follow them.
+      const e = o + BEND0 * 4;
+      D[e] = c[LKN]; D[e + 1] = c[LKN + 4]; D[e + 2] = c[AEL]; D[e + 3] = c[AEL + 3];
     }
 
     const P = M_PELVIS;
@@ -2066,6 +2204,14 @@ export class People implements PeopleApi {
       // A hand hangs a little curled in toward the leg, not in line with the forearm.
       rotZ(F, -s * 0.12);
       put(D, o, J, a + 3, F, 1, 1);
+    }
+    {
+      // Unit V6: the phone's screen, 3 cm in front of it (people.py hangs it 6 cm below the right hand's joint, screen
+      // forward), carried through the hand's matrix just written: where its glow comes from.
+      const q = o + PHONE0 * 4, hb = B_ARM[1] + 3, r = o + hb * 12;
+      const px = J[hb * 3] + 0.004, py = J[hb * 3 + 1] - 0.060, pz = 0.056;
+      for (let k = 0; k < 3; k++) D[q + k] = D[r + k * 4] * px + D[r + k * 4 + 1] * py + D[r + k * 4 + 2] * pz + D[r + k * 4 + 3];
+      D[q + 3] = b.phone ? b.phoneUp : 0;
     }
 
     hop(T, J, B_CHEST, B_NECK, 1);

@@ -1,5 +1,5 @@
 {
-  "_about": "Per-file ceilings for tools/models/check.mjs. Seeded from measured values + 3%; tighten after each shrink unit.",
+  "_about": "Per-file ceilings for tools/models/check.mjs. Seeded from measured values + 3%; tighten after each shrink unit. Unit V6 (Dec 11) raised person_m/f deliberately (scarf, cross-body bag, hair clump cards on crowns, curls and pony tails): today's size + 3%; shipped +~0.10 MB for both.",
   "files": {
     "boats.glb": {
       "maxBytes": 313199,
@@ -130,12 +130,12 @@
       "maxTriangles": 7107
     },
     "person_f.glb": {
-      "maxBytes": 2361848,
-      "maxTriangles": 50066
+      "maxBytes": 2534369,
+      "maxTriangles": 53151
     },
     "person_m.glb": {
-      "maxBytes": 2359920,
-      "maxTriangles": 49988
+      "maxBytes": 2541591,
+      "maxTriangles": 53295
     },
     "pickup.glb": {
       "maxBytes": 1293804,

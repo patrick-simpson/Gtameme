@@ -38,7 +38,7 @@ export const PARTS = [
   'tee', 'shirt', 'hoodie', 'jacket', 'coverall', 'dress',
   'trousers', 'jeans', 'shorts', 'skirt', 'sneakers', 'boots',
   'hair_crop', 'hair_part', 'hair_long', 'hair_tail', 'hair_bun', 'hair_curls', 'hair_afro', 'hair_bald', 'beard', 'stubble',
-  'cap', 'peak_f', 'peak_b', 'beanie', 'brimhat', 'glasses', 'bag', 'belt', 'phone',
+  'cap', 'peak_f', 'peak_b', 'beanie', 'brimhat', 'glasses', 'bag', 'belt', 'phone', 'scarf', 'sbag',
 ] as const;
 
 /** Surface classes, as people.py numbers them. */
